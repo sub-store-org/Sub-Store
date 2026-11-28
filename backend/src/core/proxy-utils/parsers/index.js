@@ -3187,7 +3187,10 @@ function Surge_WireGuard() {
 function Surge_Hysteria2() {
     const name = 'Surge Hysteria2 Parser';
     const test = (line) => {
-        return /^.*=\s*hysteria2/.test(line.split(',')[0]);
+        return (
+            /^.*=\s*hysteria2/.test(line.split(',')[0]) &&
+            !/^[^=,]*=\s*hysteria2\s*,[^,]*,[^,]*,\s*"/.test(line)
+        );
     };
     const parse = (line) => getSurgeParser().parse(line);
     return { name, test, parse };

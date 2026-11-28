@@ -1583,9 +1583,9 @@ describe('Proxy text producers', function () {
         }
     });
 
-    it('round-trips Loon Mieru TCP nodes with quoted credentials', function () {
-        const input =
-            'Mieru=mieru,[2001:db8::1],8443," user,name "," pass,word ",udp=true,block-quic=false,ip-mode=prefer-v4,server-dns="system,2001:db8::53"';
+    it('round-trips Loon Mieru credentials and traffic patterns', function () {
+        const trafficPattern = 'CI+/AQ==';
+        const input = `Mieru=mieru,[2001:db8::1],8443," user,name "," pass,word ",udp=true,block-quic=false,traffic-pattern=${trafficPattern},ip-mode=prefer-v4,server-dns="system,2001:db8::53"`;
         const [proxy] = ProxyUtils.parse(input);
         expectSubset(proxy, {
             type: 'mieru',
@@ -1596,6 +1596,7 @@ describe('Proxy text producers', function () {
             password: ' pass,word ',
             udp: true,
             'block-quic': 'off',
+            'traffic-pattern': trafficPattern,
             'ip-version': 'prefer-v4',
             'server-dns': ['system', '2001:db8::53'],
         });
@@ -1604,9 +1605,83 @@ describe('Proxy text producers', function () {
             'Plain=mieru,example.com,8443,"user","pass"',
         );
         expect(plain.udp).to.be.false;
-        const uri = 'mierus://user:pass@example.com?port=8443&protocol=TCP#URI';
+        expect(produceExternal('Loon', plain)).to.equal(
+            'Plain=mieru,example.com,8443,"user","pass"',
+        );
+        const uri = `mierus://user:pass@example.com?port=8443&protocol=TCP&traffic-pattern=${encodeURIComponent(
+            trafficPattern,
+        )}#URI`;
         expect(produceExternal('Loon', ProxyUtils.parse(uri))).to.equal(
-            'URI=mieru,example.com,8443,"user","pass",udp=true',
+            `URI=mieru,example.com,8443,"user","pass",udp=true,traffic-pattern=${trafficPattern}`,
+        );
+    });
+
+    it('rejects invalid Loon Mieru traffic-pattern encodings', function () {
+        const [proxy] = ProxyUtils.parse(
+            'Mieru=mieru,example.com,8443,"user","pass"',
+        );
+        for (const trafficPattern of [
+            'not-base64',
+            'CI-_AQ==',
+            'CI+/AQ',
+            'CI+/AR==',
+            'CI+/ AQ==',
+            42,
+        ]) {
+            const { result, errors } = captureErrors(() =>
+                produceInternal('Loon', {
+                    ...proxy,
+                    'traffic-pattern': trafficPattern,
+                }),
+            );
+            expect(result, String(trafficPattern)).to.be.empty;
+            expect(errors[0]).to.include(
+                'traffic-pattern must be standard Base64',
+            );
+        }
+    });
+
+    it('rejects malformed Protobuf in Loon Mieru traffic patterns', function () {
+        const input = 'Mieru=mieru,example.com,8443,"user","pass"';
+        for (const [reason, bytes] of [
+            ['zero field number', [0, 0, 0]],
+            ['truncated seed', [0x08, 0x80]],
+            ['overflowing seed', [0x08, ...Array(9).fill(0xff), 0x02]],
+            ['wrong wire type for TCPFragment', [0x18, 0x01]],
+            ['truncated TCPFragment', [0x1a, 0x02, 0x08]],
+            ['invalid tag inside TCPFragment', [0x1a, 0x01, 0x00]],
+            ['invalid UTF-8 in NoncePattern', [0x22, 0x03, 0x2a, 0x01, 0xff]],
+            ['truncated unknown fixed32 field', [0x3d, 0x01]],
+            ['mismatched unknown group', [0x3b, 0x44]],
+        ]) {
+            const trafficPattern = Base64.fromUint8Array(
+                Uint8Array.from(bytes),
+            );
+            const proxies = ProxyUtils.parse(
+                `${input},traffic-pattern=${trafficPattern}`,
+            );
+            expect(proxies, reason).to.have.length(1);
+            const { result, errors } = captureErrors(() =>
+                produceInternal('Loon', proxies),
+            );
+            expect(result, reason).to.be.empty;
+            expect(errors[0], reason).to.include(
+                'Loon Mieru traffic-pattern Protobuf',
+            );
+        }
+    });
+
+    it('preserves nested Mieru traffic patterns and unknown Protobuf fields', function () {
+        const bytes = Base64.toUint8Array(
+            'CCoQARoECAEQAyIKCAMqBjBjYjFmZioECAwQGDIECAEQcA==',
+        );
+        // Field 7 is length-delimited and may carry arbitrary bytes.
+        const trafficPattern = Base64.fromUint8Array(
+            Uint8Array.of(...bytes, 0x3a, 0x01, 0xff),
+        );
+        const input = `Mieru=mieru,example.com,8443,"user","pass",traffic-pattern=${trafficPattern}`;
+        expect(produceExternal('Loon', ProxyUtils.parse(input))).to.equal(
+            input,
         );
     });
 
@@ -2207,6 +2282,71 @@ describe('Proxy text producers', function () {
 
         expect(output).to.not.include('tls-profile=');
         expect(output).to.not.include('alpn=');
+    });
+
+    it('round-trips Loon Hysteria 2 Gecko and Salamander passwords', function () {
+        const password = ' key,with=comma ';
+        for (const obfs of ['gecko', 'salamander']) {
+            const options = `${obfs}-password="${password}",udp=true`;
+            const [proxy] = ProxyUtils.parse(
+                `Hy2=hysteria2,hy2.example.com,443,"auth=secret",sni=peer.example.com,${options}`,
+            );
+            expectSubset(proxy, {
+                password: 'auth=secret',
+                obfs,
+                'obfs-password': password,
+            });
+            const output = produceExternal('Loon', proxy);
+            expect(output).to.equal(
+                `Hy2=Hysteria2,hy2.example.com,443,"auth=secret",tls-name=peer.example.com,${options}`,
+            );
+            expect(ProxyUtils.parse(output)).to.deep.equal([proxy]);
+        }
+    });
+
+    it('round-trips Loon Hysteria 2 Gecko passwords that require Base64', function () {
+        for (const [scheme, password] of [
+            ['hy2', ' 密,"码" '],
+            ['hysteria2', 'control\tchars\n\u0000'],
+        ]) {
+            const uri = `${scheme}://secret@hy2.example.com:443/?obfs=gecko&obfs-password=${encodeURIComponent(
+                password,
+            )}#Hy2`;
+            const output = produceExternal('Loon', ProxyUtils.parse(uri));
+            expect(output).to.include(
+                `,gecko-password-base64=${Base64.encode(password)}`,
+            );
+            expect(output).not.to.include(',gecko-password=');
+            expectSubset(ProxyUtils.parse(output)[0], {
+                password: 'secret',
+                obfs: 'gecko',
+                'obfs-password': password,
+            });
+        }
+    });
+
+    it('rejects invalid or conflicting Loon Hysteria 2 obfuscation passwords', function () {
+        const input = 'Hy2=hysteria2,hy2.example.com,443,"auth=secret"';
+        for (const options of [
+            'gecko-password=',
+            'gecko-password-base64=%%%',
+            'gecko-password-base64=/w==',
+            'gecko-password=mask,salamander-password=mask',
+            'salamander-password=mask,gecko-password=mask',
+            'gecko-password=mask,gecko-password-base64=bWFzaw==',
+            'gecko-password-base64=bWFzaw==,gecko-password=mask',
+        ]) {
+            const { result } = captureErrors(() =>
+                ProxyUtils.parse(`${input},${options}`),
+            );
+            expect(result, options).to.be.empty;
+        }
+
+        const [proxy] = ProxyUtils.parse(input);
+        const { result } = captureErrors(() =>
+            produceInternal('Loon', { ...proxy, obfs: 'gecko' }),
+        );
+        expect(result).to.be.empty;
     });
 
     it('produces Loon Hysteria2 lines with port hopping', function () {

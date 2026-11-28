@@ -1,3 +1,4 @@
+import { Buffer } from 'buffer';
 import peggy from 'peggy';
 import { setLoonXhttpOption } from '../../loon-xhttp';
 
@@ -135,7 +136,7 @@ anytls = tag equals "anytls"i address password (transport/transport_host/transpo
     proxy.type = "anytls";
     handleTransport();
 }
-hysteria2 = tag equals "hysteria2"i address password (tls_name/sni/tls_verification/tls_cert_sha256/tls_pubkey_sha256/tls_profile/alpn/udp_relay/fast_open/download_bandwidth/server_ports/hop_interval/salamander_password/ecn/ip_mode/block_quic/others)* {
+hysteria2 = tag equals "hysteria2"i address password (tls_name/sni/tls_verification/tls_cert_sha256/tls_pubkey_sha256/tls_profile/alpn/udp_relay/fast_open/download_bandwidth/server_ports/hop_interval/hysteria2_obfs_password/ecn/ip_mode/block_quic/others)* {
     proxy.type = "hysteria2";
 }
 https = tag equals "https"i address (username password)? (tls_name/sni/tls_verification/tls_cert_sha256/tls_pubkey_sha256/tls_profile/alpn/fast_open/udp_relay/ip_mode/block_quic/others)* {
@@ -162,7 +163,7 @@ snell = tag equals ("snell"i/"opensnell"i) address snell_positional_psk? (snell_
         proxy["obfs-opts"] = { mode: obfs.type, host: obfs.host, path: obfs.path };
     }
 }
-mieru = tag equals "mieru"i address comma user:option_value comma pass:option_value (udp_relay/ip_mode/block_quic/others)* {
+mieru = tag equals "mieru"i address comma user:option_value comma pass:option_value (udp_relay/ip_mode/block_quic/mieru_traffic_pattern/others)* {
     proxy.type = "mieru";
     proxy.transport = "TCP";
     proxy.username = user;
@@ -320,7 +321,18 @@ ecn = comma "ecn" equals flag:bool { proxy.ecn = flag; }
 download_bandwidth = comma "download-bandwidth" equals match:[^,]+ { proxy.down = match.join(""); }
 server_ports = comma "server-ports" equals '"' match:$[^"]+ '"' { proxy.ports = match.trim().replace(/\s*-\s*/g, "-").replace(/\s*,\s*/g, ","); }
 hop_interval = comma "hop-interval" equals match:$[0-9]+ { proxy["hop-interval"] = parseInt(match, 10); }
-salamander_password = comma "salamander-password" equals match:[^,]+ { proxy['obfs-password'] = match.join(""); proxy.obfs = 'salamander'; }
+hysteria2_obfs_password = comma key:("gecko-password-base64"/"gecko-password"/"salamander-password") equals value:option_value {
+    if (obfs.passwordKey && obfs.passwordKey !== key) {
+        throw new Error("Loon Hysteria 2 obfuscation password options are mutually exclusive");
+    }
+    obfs.passwordKey = key;
+    proxy.obfs = key === "salamander-password" ? "salamander" : "gecko";
+    proxy["obfs-password"] = key === "gecko-password-base64" ? options.decodeGeckoPassword(value) : value;
+}
+
+mieru_traffic_pattern = comma "traffic-pattern" equals value:option_value {
+    if (value) proxy["traffic-pattern"] = value;
+}
 
 block_quic = comma "block-quic" equals flag:bool { if(flag) proxy["block-quic"] = "on"; else proxy["block-quic"] = "off"; }
 
@@ -347,12 +359,29 @@ _ = [ \r\t]*
 bool = b:("true"/"false") { return b === "true" }
 others = server_dns / (comma [^=,]+ equals [^=,]+)
 `;
+
+function decodeGeckoPassword(value) {
+    const bytes = Buffer.from(value, 'base64');
+    const password = bytes.toString('utf8');
+    if (
+        bytes.toString('base64') !== value ||
+        !bytes.equals(Buffer.from(password, 'utf8'))
+    ) {
+        throw new Error('Invalid Loon Hysteria 2 gecko-password-base64');
+    }
+    return password;
+}
+
 let parser;
 export default function getParser() {
     if (!parser) {
         const generated = peggy.generate(grammars);
         parser = {
-            parse: (input) => generated.parse(input, { setLoonXhttpOption }),
+            parse: (input) =>
+                generated.parse(input, {
+                    setLoonXhttpOption,
+                    decodeGeckoPassword,
+                }),
         };
     }
     return parser;

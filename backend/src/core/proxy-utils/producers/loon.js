@@ -6,6 +6,7 @@ import { isPresent, Result } from './utils';
 import { getIfNotBlank, isIPv4, isIPv6, isPlainObject } from '@/utils';
 import $ from '@/core/app';
 import { LOON_XHTTP_FIELDS, validateLoonXhttpXmux } from '../loon-xhttp';
+import { validateMieruTrafficPattern } from '../mieru-traffic-pattern';
 import { formatLoonVmessSecurity } from '../vmess-security';
 import { normalizeXhttpIntegerValue } from '../xhttp-utils';
 
@@ -1120,14 +1121,26 @@ function mieru(proxy) {
             `,block-quic=${blockQuic === 'on' || blockQuic === true}`,
         );
     }
+    const trafficPattern = proxy['traffic-pattern'];
+    if (trafficPattern != null && trafficPattern !== '') {
+        validateMieruTrafficPattern(trafficPattern);
+        result.append(`,traffic-pattern=${trafficPattern}`);
+    }
     const ipVersion = ipVersions[proxy['ip-version']] || proxy['ip-version'];
     result.appendIfPresent(`,ip-mode=${ipVersion}`, 'ip-version');
     return result.toString();
 }
 
 function hysteria2(proxy) {
-    if (proxy['obfs-password'] && proxy.obfs != 'salamander') {
-        throw new Error(`only salamander obfs is supported`);
+    const obfs = proxy.obfs;
+    const obfsPassword = proxy['obfs-password'];
+    if (obfs === 'gecko' && !obfsPassword) {
+        throw new Error('Loon Hysteria 2 Gecko requires obfs-password');
+    }
+    if (obfsPassword && !['salamander', 'gecko'].includes(obfs)) {
+        throw new Error(
+            'Loon Hysteria 2 only supports Salamander and Gecko obfuscation',
+        );
     }
     const result = new Result(proxy);
     result.append(`${proxy.name}=Hysteria2,${proxy.server},${proxy.port}`);
@@ -1162,8 +1175,15 @@ function hysteria2(proxy) {
     appendTlsProfile(result, proxy);
     appendAlpn(result, proxy);
 
-    if (proxy['obfs-password'] && proxy.obfs == 'salamander') {
-        result.append(`,salamander-password=${proxy['obfs-password']}`);
+    if (obfsPassword) {
+        const password = String(obfsPassword);
+        if (obfs === 'gecko' && /["\p{Cc}\u2028\u2029]/u.test(password)) {
+            const encoded = Buffer.from(password, 'utf8').toString('base64');
+            result.append(`,gecko-password-base64=${encoded}`);
+        } else {
+            const formatted = formatLoonValue(password, obfs === 'gecko');
+            result.append(`,${obfs}-password=${formatted}`);
+        }
     }
 
     // tfo
