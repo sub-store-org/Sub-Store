@@ -1364,6 +1364,73 @@ describe('Proxy structured producers', function () {
         });
     });
 
+    describe('Loon Trojan gRPC exports', function () {
+        const input = [
+            'Trojan TLS=Trojan,tls.example.com,443,"secret",transport=grpc,grpc-service-name=secure,sni=sni.example.com',
+            'Trojan h2c=Trojan,h2c.example.com,8080,"secret",transport=grpc,grpc-service-name=plain,over-tls=false',
+        ].join('\n');
+
+        for (const target of ['Clash', 'Mihomo']) {
+            it(`filters h2c and keeps TLS in ${target} by default`, function () {
+                const proxies = ProxyUtils.parse(input);
+                const { result, errors } = captureErrors(() =>
+                    loadProducedYaml(target, proxies),
+                );
+                expect(result.proxies).to.have.length(1);
+                expectSubset(result.proxies[0], {
+                    name: 'Trojan TLS',
+                    type: 'trojan',
+                    network: 'grpc',
+                    sni: 'sni.example.com',
+                    'grpc-opts': { 'grpc-service-name': 'secure' },
+                });
+                expect(result.proxies[0]).not.to.have.property('tls');
+                expect(errors).to.have.length(1);
+                expect(errors[0]).to.include('Trojan gRPC over h2c');
+                expect(errors[0]).to.include('Trojan h2c');
+            });
+
+            it(`exports h2c with tls false when unsupported ${target} proxies are included`, function () {
+                const proxies = ProxyUtils.parse(input);
+                const { result, errors } = captureErrors(() =>
+                    loadProducedYaml(target, proxies, {
+                        'include-unsupported-proxy': true,
+                    }),
+                );
+                expect(result.proxies).to.have.length(2);
+                expectSubset(result.proxies[1], {
+                    name: 'Trojan h2c',
+                    type: 'trojan',
+                    network: 'grpc',
+                    tls: false,
+                    'grpc-opts': { 'grpc-service-name': 'plain' },
+                });
+                expect(errors).to.be.empty;
+            });
+        }
+
+        it('preserves h2c and TLS in sing-box', function () {
+            const { outbounds } = loadProducedJson(
+                'sing-box',
+                ProxyUtils.parse(input),
+            );
+            expect(outbounds).to.have.length(2);
+            const [secure, cleartext] = outbounds;
+            expectSubset(secure, {
+                tag: 'Trojan TLS',
+                type: 'trojan',
+                tls: { enabled: true, server_name: 'sni.example.com' },
+                transport: { type: 'grpc', service_name: 'secure' },
+            });
+            expectSubset(cleartext, {
+                tag: 'Trojan h2c',
+                type: 'trojan',
+                transport: { type: 'grpc', service_name: 'plain' },
+            });
+            expect(cleartext).not.to.have.property('tls');
+        });
+    });
+
     it('normalizes active stream ShadowTLS versions without enabling empty configs', function () {
         const proxies = [
             {

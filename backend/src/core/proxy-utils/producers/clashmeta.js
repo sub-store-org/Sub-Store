@@ -2,6 +2,7 @@ import { Buffer } from 'buffer';
 import {
     getWireGuardAddressWithCIDR,
     isPresent,
+    isTrojanGrpcH2c,
     normalizePluginMuxBooleanValue,
     produceProxyListOutput,
     restoreShadowTLSProxyOpts,
@@ -61,6 +62,12 @@ export default function ClashMeta_Producer() {
                 }
                 if (opts['include-unsupported-proxy']) return true;
 
+                if (isTrojanGrpcH2c(proxy)) {
+                    $.error(
+                        `mihomo does not support Trojan gRPC over h2c. Proxy ${proxy.name} has been filtered.`,
+                    );
+                    return false;
+                }
                 if (proxy.type === 'h2-connect') {
                     $.error(
                         `mihomo does not support HTTP/2 CONNECT proxy type. Proxy ${proxy.name} has been filtered.`,
@@ -402,7 +409,8 @@ export default function ClashMeta_Producer() {
                         'naive',
                         'masque',
                         'shadowquic',
-                    ].includes(proxy.type)
+                    ].includes(proxy.type) &&
+                    !isTrojanGrpcH2c(proxy)
                 ) {
                     delete proxy.tls;
                 }

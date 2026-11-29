@@ -1024,6 +1024,123 @@ describe('Proxy text producers', function () {
         }
     });
 
+    it('round-trips Loon gRPC for VLESS, VMess AEAD, and Trojan', function () {
+        const publicKey = 'A'.repeat(43);
+        const input = [
+            `VLESS=VLESS,example.com,443,"${UUID}",transport=grpc,grpc-service-name="/edge,a/Bridge|BridgeMulti",grpc-mode=multi,grpc-mux-max-streams=16,host=authority.example.com,sni=sni.example.com,over-tls=true,public-key="${publicKey}",short-id=0012,alpn=h2,udp=true,encryption-mode=native,encryption-public-keys=${publicKey},flow=xtls-rprx-vision`,
+            `VMess=VMess,example.com,8080,aes-128-gcm,"${UUID}",alterId=0,transport=grpc,grpc-service-name="",grpc-mode=gun,grpc-mux-max-streams=1,over-tls=false`,
+            'Trojan=Trojan,example.com,443,"secret",transport=grpc,grpc-service-name=trojan-grpc',
+            'Trojan h2c=Trojan,example.com,8080,"secret",transport=grpc,over-tls=false',
+        ].join('\n');
+        const proxies = ProxyUtils.parse(input);
+        expect(proxies.map(({ type, network }) => [type, network])).to.deep.equal([
+            ['vless', 'grpc'],
+            ['vmess', 'grpc'],
+            ['trojan', 'grpc'],
+            ['trojan', 'grpc'],
+        ]);
+        const [vless, vmess, trojan, trojanH2c] = proxies;
+        expectSubset(vless, {
+            tls: true,
+            sni: 'sni.example.com',
+            alpn: ['h2'],
+            udp: true,
+            flow: 'xtls-rprx-vision',
+            encryption: `mlkem768x25519plus.native.0rtt.${publicKey}`,
+            'reality-opts': { 'public-key': publicKey, 'short-id': '0012' },
+            'grpc-opts': {
+                'grpc-service-name': '/edge,a/Bridge|BridgeMulti',
+                '_grpc-type': 'multi',
+                '_grpc-authority': 'authority.example.com',
+            },
+            _loon_grpc_mux_max_streams: 16,
+        });
+        expectSubset(vmess, {
+            alterId: 0,
+            tls: false,
+            udp: false,
+            'grpc-opts': { 'grpc-service-name': '', '_grpc-type': 'gun' },
+            _loon_grpc_mux_max_streams: 1,
+        });
+        expect(trojan.tls).to.be.true;
+        expect(trojanH2c.tls).to.be.false;
+
+        const output = produceExternal('Loon', proxies);
+        expect(output).to.include(
+            ',grpc-service-name="/edge,a/Bridge|BridgeMulti"',
+        );
+        expect(output).to.include(',grpc-mode=multi,grpc-mux-max-streams=16');
+        expect(output).to.include(',host=authority.example.com');
+        expect(output).to.include(',sni=sni.example.com');
+        expect(output).to.include(
+            'Trojan h2c=trojan,example.com,8080,"secret",transport=grpc,over-tls=false',
+        );
+        expect(ProxyUtils.parse(output)).to.deep.equal(proxies);
+    });
+
+    it('keeps TLS and the default SNI for Clash Trojan gRPC input', function () {
+        const [proxy] = ProxyUtils.parse(
+            'proxies:\n  - {name: Trojan, type: trojan, server: example.com, port: 443, password: secret, network: grpc, tls: false}',
+        );
+        expect(proxy).to.include({ tls: true, sni: 'example.com' });
+        expect(produceExternal('Loon', proxy)).to.include(',over-tls=true');
+    });
+
+    it('converts VLESS gRPC share links to Loon', function () {
+        const input = `vless://${UUID}@example.com:443?type=grpc&security=tls&serviceName=%2Fedge%2FBridge&authority=authority.example.com&mode=multi&sni=sni.example.com&alpn=h2#VLESS`;
+        const output = produceExternal('Loon', ProxyUtils.parse(input));
+        expect(output).to.include(
+            ',transport=grpc,grpc-service-name=/edge/Bridge,grpc-mode=multi,host=authority.example.com,over-tls=true',
+        );
+        expect(output).to.include(',sni=sni.example.com');
+        expect(output).not.to.include(',grpc-mux-max-streams=');
+    });
+
+    it('rejects invalid Loon gRPC configuration', function () {
+        const input = `VMess=VMess,example.com,443,auto,"${UUID}",transport=grpc`;
+        const proxy = {
+            name: 'VMess',
+            type: 'vmess',
+            server: 'example.com',
+            port: 443,
+            uuid: UUID,
+            network: 'grpc',
+        };
+        for (const [option, settings, error] of [
+            ['alterId=1', { aead: false }, 'VMess gRPC requires AEAD'],
+            ['alpn="h2,h3"', { alpn: ['h2', 'h3'] }, 'alpn must be h2'],
+            [
+                'grpc-mode=other',
+                { 'grpc-opts': { '_grpc-type': 'other' } },
+                'grpc-mode must be gun or multi',
+            ],
+            [
+                'public-key=key,sni=sni.example.com,over-tls=false',
+                {
+                    'reality-opts': { 'public-key': 'key' },
+                    sni: 'sni.example.com',
+                    tls: false,
+                },
+                'gRPC REALITY requires a public-key, sni and TLS',
+            ],
+            ...[0, 17, 1.5].map((maxStreams) => [
+                `grpc-mux-max-streams=${maxStreams}`,
+                { _loon_grpc_mux_max_streams: maxStreams },
+                'grpc-mux-max-streams must be 1–16',
+            ]),
+        ]) {
+            const parsed = captureErrors(() =>
+                ProxyUtils.parse(`${input},${option}`),
+            );
+            expect(parsed.result, option).to.be.empty;
+            const { result, errors } = captureErrors(() =>
+                produceInternal('Loon', { ...proxy, ...settings }),
+            );
+            expect(result, option).to.be.empty;
+            expect(errors[0]).to.include(error);
+        }
+    });
+
     it('round-trips Loon XHTTP for VLESS, VMess AEAD, and Trojan', function () {
         const input = [
             `VLESS=vless,example.com,80,"${UUID}",transport=xhttp,path="/xhttp?route=a,b",host=cdn.example.com,over-tls=false,alpn=http/1.1,xhttp-mode=packet-up,xhttp-max-post-bytes=0,xhttp-min-post-interval-ms=30-60,xhttp-padding-obfs-mode=false,xhttp-session-id-table=Base62,xhttp-session-id-length=16-32,xhttp-header="X-Trace: a, b",xhttp-header="X-Origin: https://example.org",udp=true`,

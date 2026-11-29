@@ -2,7 +2,11 @@ import { Buffer } from 'buffer';
 import ClashMeta_Producer from './clashmeta';
 import $ from '@/core/app';
 import { isPlainObject } from '@/utils';
-import { getWireGuardAddressWithCIDR, normalizePluginMuxValue } from './utils';
+import {
+    getWireGuardAddressWithCIDR,
+    isTrojanGrpcH2c,
+    normalizePluginMuxValue,
+} from './utils';
 import {
     extractPathQueryParam,
     getSafeIntegerPathQueryParam,
@@ -939,7 +943,11 @@ const trojanParser = (proxy = {}) => {
     networkParser(proxy, parsedProxy);
     tfoParser(proxy, parsedProxy);
     detourParser(proxy, parsedProxy);
-    tlsParser(proxy, parsedProxy);
+    if (isTrojanGrpcH2c(proxy)) {
+        delete parsedProxy.tls;
+    } else {
+        tlsParser(proxy, parsedProxy);
+    }
     smuxParser(proxy.smux, parsedProxy);
     ipVersionParser(proxy, parsedProxy);
     domainResolverParser(proxy, parsedProxy);

@@ -26,6 +26,7 @@ import PROXY_PROCESSORS, {
 import PROXY_PREPROCESSORS from './preprocessors';
 import PROXY_PRODUCERS from './producers';
 import PROXY_PARSERS from './parsers';
+import { LOON_TROJAN_GRPC_H2C } from './loon-grpc';
 import $ from '@/core/app';
 import { FILES_KEY, MODULES_KEY } from '@/constants';
 import { findByName } from '@/utils/database';
@@ -1020,7 +1021,8 @@ function lastParse(proxy) {
             'shadowquic',
         ].includes(proxy.type)
     ) {
-        proxy.tls = true;
+        proxy.tls = !proxy[LOON_TROJAN_GRPC_H2C];
+        delete proxy[LOON_TROJAN_GRPC_H2C];
     }
     if (proxy.network) {
         let transportHost = proxy[`${proxy.network}-opts`]?.headers?.Host;

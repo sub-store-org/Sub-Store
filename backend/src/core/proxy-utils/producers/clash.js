@@ -1,5 +1,6 @@
 import {
     isPresent,
+    isTrojanGrpcH2c,
     produceProxyListOutput,
 } from '@/core/proxy-utils/producers/utils';
 import { normalizeClashVmessSecurity } from '../vmess-security';
@@ -20,6 +21,12 @@ export default function Clash_Producer() {
         const list = proxies
             .filter((proxy) => {
                 if (opts['include-unsupported-proxy']) return true;
+                if (isTrojanGrpcH2c(proxy)) {
+                    $.error(
+                        `Clash does not support Trojan gRPC over h2c. Proxy ${proxy.name} has been filtered.`,
+                    );
+                    return false;
+                }
                 if (
                     ![
                         'ss',
@@ -178,7 +185,8 @@ export default function Clash_Producer() {
                         'anytls',
                         'trusttunnel',
                         'naive',
-                    ].includes(proxy.type)
+                    ].includes(proxy.type) &&
+                    !isTrojanGrpcH2c(proxy)
                 ) {
                     delete proxy.tls;
                 }

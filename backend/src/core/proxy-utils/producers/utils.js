@@ -50,6 +50,15 @@ export function supportsVlessTransportSecurity(proxy) {
     return encrypted || (secure && !['ws', 'xhttp'].includes(network));
 }
 
+export function isTrojanGrpcH2c(proxy) {
+    return (
+        proxy.type === 'trojan' &&
+        proxy.network === 'grpc' &&
+        proxy.tls === false &&
+        !proxy['reality-opts']
+    );
+}
+
 export function supportsTrustTunnelClientRandomAuth(proxy, targetPlatform) {
     if (
         proxy.type !== 'trusttunnel' ||
