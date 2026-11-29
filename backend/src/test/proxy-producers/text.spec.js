@@ -8,6 +8,7 @@ import Loon_Producer from '@/core/proxy-utils/producers/loon';
 import QX_Producer from '@/core/proxy-utils/producers/qx';
 import {
     expectSubset,
+    loadProducedYaml,
     produceExternal,
     produceInternal,
     UUID,
@@ -6304,6 +6305,57 @@ describe('Proxy text producers', function () {
                 extra,
             )}#URI%20XHTTP`,
         );
+    });
+
+    it('round-trips Mihomo XHTTP receive windows through URI and V2Ray', function () {
+        const field = 'max-receive-buffer-per-stream';
+        const yaml = `
+proxies:
+  - name: XHTTP Receive Window
+    type: vless
+    server: xhttp.example.com
+    port: 443
+    uuid: ${UUID}
+    tls: true
+    network: xhttp
+    xhttp-opts:
+      mode: stream-up
+      ${field}: 8388608
+      download-settings:
+        server: download.example.com
+`;
+        for (const downloadWindow of [0, 2147483647, undefined]) {
+            const input =
+                downloadWindow == null
+                    ? yaml
+                    : `${yaml}        ${field}: ${downloadWindow}\n`;
+            const [proxy] = ProxyUtils.parse(input);
+
+            for (const platform of ['URI', 'V2Ray']) {
+                const output = produceExternal(platform, proxy);
+                const link =
+                    platform === 'V2Ray' ? Base64.decode(output) : output;
+                const extra = JSON.parse(
+                    new URL(link).searchParams.get('extra'),
+                );
+                expect(extra.maxReceiveBufferPerStream).to.equal(8388608);
+                expect(
+                    extra.downloadSettings.xhttpSettings
+                        .maxReceiveBufferPerStream,
+                ).to.equal(downloadWindow);
+
+                const [reparsed] = ProxyUtils.parse(output);
+                expect(reparsed).to.not.have.property('_extra_unsupported');
+                const {
+                    proxies: [mihomo],
+                } = loadProducedYaml('Mihomo', reparsed);
+                const options = mihomo['xhttp-opts'];
+                expect(options[field]).to.equal(8388608);
+                expect(options['download-settings'][field]).to.equal(
+                    downloadWindow,
+                );
+            }
+        }
     });
 
     it('produces URI VLESS xhttp links with explicit empty session table strings', function () {

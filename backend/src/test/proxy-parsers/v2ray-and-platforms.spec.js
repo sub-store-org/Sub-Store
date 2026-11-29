@@ -1069,6 +1069,33 @@ describe('VMess and VLESS parser coverage', function () {
             expect(proxy).to.not.have.property('_extra_unsupported');
         });
 
+        it('preserves invalid VLESS XHTTP receive windows in the original extra', function () {
+            const field = 'max-receive-buffer-per-stream';
+            for (const value of [-1, 1.5, 2147483648, '1-1024', false]) {
+                const extra = {
+                    maxReceiveBufferPerStream: value,
+                    downloadSettings: {
+                        network: 'xhttp',
+                        xhttpSettings: {
+                            maxReceiveBufferPerStream: '8388608',
+                            extra: { maxReceiveBufferPerStream: '0' },
+                        },
+                    },
+                };
+                const proxy = parseOne(
+                    `vless://${UUID}@xhttp.example.com:443?type=xhttp&mode=stream-up&extra=${encodeURIComponent(
+                        JSON.stringify(extra),
+                    )}`,
+                );
+                const options = proxy['xhttp-opts'];
+                expect(options).to.not.have.property(field);
+                expect(options['download-settings'][field]).to.equal(0);
+                expect(proxy._extra_unsupported).to.deep.equal({
+                    maxReceiveBufferPerStream: value,
+                });
+            }
+        });
+
         it('moves xhttp Host from obfsParam to xhttp-opts.host', function () {
             const obfsParam = JSON.stringify({
                 Host: 'header.example.com',

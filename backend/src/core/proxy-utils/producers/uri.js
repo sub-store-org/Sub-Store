@@ -7,6 +7,7 @@ import {
     normalizeXhttpIntegerValue,
     normalizeXhttpNonNegativeRange,
     normalizeXhttpPositiveRange,
+    normalizeXhttpReceiveWindow,
     normalizeXhttpStrictPositiveRangeValue,
 } from '../xhttp-utils';
 import {
@@ -268,6 +269,14 @@ function applyStructuredXhttpExtraFields(
         if (scMinPostsIntervalMs != null) {
             target.scMinPostsIntervalMs = scMinPostsIntervalMs;
         }
+    }
+
+    // Preserve the Mihomo option across Sub-Store URI round-trips.
+    const receiveWindow = normalizeXhttpReceiveWindow(
+        xhttpOpts['max-receive-buffer-per-stream'],
+    );
+    if (receiveWindow != null) {
+        target.maxReceiveBufferPerStream = receiveWindow;
     }
 
     const xmux = mapReuseSettingsToXmux(xhttpOpts['reuse-settings']);

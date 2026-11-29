@@ -22,6 +22,7 @@ import {
     normalizeXhttpIntegerValue,
     normalizeXhttpNonNegativeRange,
     normalizeXhttpPositiveRange,
+    normalizeXhttpReceiveWindow,
     normalizeXhttpStrictPositiveRangeString,
     normalizeXhttpStrictPositiveRangeValue,
 } from '../xhttp-utils';
@@ -1195,6 +1196,15 @@ function URI_VLESS() {
                             );
                         }
                         break;
+                    case 'maxReceiveBufferPerStream':
+                        if (normalizeXhttpReceiveWindow(value) == null) {
+                            setUnsupportedXhttpField(
+                                unsupportedExtra,
+                                key,
+                                value,
+                            );
+                        }
+                        break;
                     case 'sessionIDLength':
                         // NOTE: Xray-core and mihomo treat this as a coupled
                         // session-table/session-length constraint rather than a
@@ -1681,6 +1691,13 @@ function URI_VLESS() {
             );
             if (scMinPostsIntervalMs != null) {
                 target['sc-min-posts-interval-ms'] = scMinPostsIntervalMs;
+            }
+
+            const receiveWindow = normalizeXhttpReceiveWindow(
+                extra.maxReceiveBufferPerStream,
+            );
+            if (receiveWindow != null) {
+                target['max-receive-buffer-per-stream'] = receiveWindow;
             }
 
             const reuseSettings = mapXmuxToReuseSettings(extra.xmux);

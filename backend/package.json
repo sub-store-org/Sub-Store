@@ -1,6 +1,6 @@
 {
   "name": "sub-store",
-  "version": "2.44.33",
+  "version": "2.44.34",
   "description": "Advanced Subscription Manager for QX, Loon, Surge, Stash and Shadowrocket.",
   "main": "src/main.js",
   "packageManager": "pnpm@11.0.9",

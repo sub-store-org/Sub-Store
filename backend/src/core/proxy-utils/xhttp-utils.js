@@ -147,3 +147,8 @@ export function normalizeXhttpIntegerValue(
 
     return parsedInteger;
 }
+
+export function normalizeXhttpReceiveWindow(value) {
+    const bytes = normalizeXhttpIntegerValue(value, { allowNegative: false });
+    return bytes != null && bytes <= 2147483647 ? bytes : undefined;
+}
