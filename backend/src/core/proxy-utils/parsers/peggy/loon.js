@@ -1,7 +1,7 @@
 import { Buffer } from 'buffer';
 import peggy from 'peggy';
 import { getLoonGrpcSettings, LOON_TROJAN_GRPC_H2C } from '../../loon-grpc';
-import { setLoonXhttpOption } from '../../loon-xhttp';
+import { getLoonXhttpAlpnSettings, setLoonXhttpOption } from '../../loon-xhttp';
 
 const grammars = String.raw`
 // global initializer
@@ -62,11 +62,13 @@ const grammars = String.raw`
             }
             proxy.network = "xhttp";
             proxy.udp ??= false;
+            proxy.alpn ??= [options.getLoonXhttpAlpnSettings(proxy).defaultAlpn];
             if (transport.path != null) xhttpOpts.path = transport.path;
             if (transport.host != null) xhttpOpts.host = transport.host;
             const download = xhttpOpts["download-settings"];
             if (download) {
                 download.tls ??= Boolean(download["reality-opts"]?.["public-key"]);
+                download.alpn ??= [options.getLoonXhttpAlpnSettings(download, true).defaultAlpn];
                 const fingerprint = loonClientFingerprint(download._loon_tls_profile);
                 if (fingerprint) download["client-fingerprint"] = fingerprint;
             }
@@ -405,6 +407,7 @@ export default function getParser() {
                 generated.parse(input, {
                     getLoonGrpcSettings,
                     LOON_TROJAN_GRPC_H2C,
+                    getLoonXhttpAlpnSettings,
                     setLoonXhttpOption,
                     decodeGeckoPassword,
                 }),

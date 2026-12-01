@@ -6,7 +6,11 @@ import { isPresent, Result } from './utils';
 import { getIfNotBlank, isIPv4, isIPv6, isPlainObject } from '@/utils';
 import $ from '@/core/app';
 import { getLoonGrpcSettings } from '../loon-grpc';
-import { LOON_XHTTP_FIELDS, validateLoonXhttpXmux } from '../loon-xhttp';
+import {
+    getLoonXhttpAlpnSettings,
+    LOON_XHTTP_FIELDS,
+    validateLoonXhttpXmux,
+} from '../loon-xhttp';
 import { validateMieruTrafficPattern } from '../mieru-traffic-pattern';
 import { formatLoonVmessSecurity } from '../vmess-security';
 import { normalizeXhttpIntegerValue } from '../xhttp-utils';
@@ -175,7 +179,7 @@ function appendXhttp(result, proxy) {
                 server: server.trim(),
                 port,
                 host: getXhttpHost(download),
-                alpn: alpn || undefined,
+                alpn,
                 servername: download.servername ?? download.sni,
                 fingerprint: hasReality ? undefined : fingerprint,
                 'tls-pubkey-sha256': hasReality ? undefined : pubkeyFingerprint,
@@ -276,26 +280,16 @@ function getLoonAlpn(proxy) {
 }
 
 function getLoonXhttpAlpn(endpoint, isDownload = false) {
-    const alpn = getLoonAlpn(endpoint);
-    if (!alpn) return alpn;
-    if (alpn.includes(',')) {
-        const scope = isDownload ? ' download' : '';
-        throw new Error(`Loon XHTTP${scope} supports only a single ALPN`);
-    }
+    const value = getLoonAlpn(endpoint);
+    if (!value) return;
 
-    const hasReality = Boolean(endpoint['reality-opts']?.['public-key']);
-    const hasTls =
-        (!isDownload && endpoint.type === 'trojan') ||
-        [true, 'true'].includes(endpoint.tls);
-    const allowed = hasReality
-        ? ['h2']
-        : hasTls
-        ? ['http/1.1', 'h2', 'h3']
-        : ['http/1.1'];
-    if (!allowed.includes(alpn)) {
+    const candidates = value.split(',').map((item) => item.trim());
+    const { priority } = getLoonXhttpAlpnSettings(endpoint, isDownload);
+    const alpn = priority.find((protocol) => candidates.includes(protocol));
+    if (!alpn) {
         const field = isDownload ? 'xhttp-download-alpn' : 'XHTTP alpn';
         throw new Error(
-            `Loon ${field} must be ${allowed.join(
+            `Loon ${field} must be ${priority.join(
                 ' or ',
             )} for the configured security`,
         );

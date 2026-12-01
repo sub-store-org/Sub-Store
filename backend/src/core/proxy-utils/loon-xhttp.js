@@ -1,4 +1,5 @@
 import _ from 'lodash';
+import { isNotBlank } from '@/utils';
 import {
     normalizeXhttpIntegerValue,
     normalizeXhttpNonNegativeRange,
@@ -70,6 +71,19 @@ export const LOON_XHTTP_FIELDS = {
         ]),
     ),
 };
+
+export function getLoonXhttpAlpnSettings(endpoint, isDownload = false) {
+    if (isNotBlank(endpoint['reality-opts']?.['public-key'])) {
+        return { defaultAlpn: 'h2', priority: ['h2'] };
+    }
+    if (
+        (!isDownload && endpoint.type === 'trojan') ||
+        [true, 'true'].includes(endpoint.tls)
+    ) {
+        return { defaultAlpn: 'h2', priority: ['h3', 'h2', 'http/1.1'] };
+    }
+    return { defaultAlpn: 'http/1.1', priority: ['http/1.1'] };
+}
 
 export function validateLoonXhttpXmux(opts) {
     if (!opts) return;
@@ -144,6 +158,8 @@ export function setLoonXhttpOption(opts, key, value) {
             value = normalizeXhttpIntegerValue(value) ?? value;
             break;
         case 'alpn':
+            value = value.trim();
+            if (!value) return;
             value = [value];
             break;
     }

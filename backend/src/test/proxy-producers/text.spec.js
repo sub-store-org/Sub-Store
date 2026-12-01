@@ -1419,7 +1419,34 @@ describe('Proxy text producers', function () {
         );
     });
 
-    it('enforces Loon XHTTP main ALPN by security', function () {
+    it('defaults Loon XHTTP ALPN independently for upload and download', function () {
+        const vless = `Defaults=vless,example.com,443,"${UUID}",transport=xhttp`;
+        const trojan =
+            'Defaults=trojan,example.com,443,"secret",transport=xhttp';
+        const download =
+            ',xhttp-download-server=down.example.com,xhttp-download-port=8443';
+        for (const [input, uploadAlpn, downloadAlpn] of [
+            [`${vless},xhttp-download-over-tls=true`, 'http/1.1', 'h2'],
+            [`${vless},over-tls=true`, 'h2', 'http/1.1'],
+            [
+                `${vless},public-key=up-key,xhttp-download-public-key=down-key`,
+                'h2',
+                'h2',
+            ],
+            [`${trojan},alpn="",xhttp-download-alpn=""`, 'h2', 'http/1.1'],
+        ]) {
+            const [proxy] = ProxyUtils.parse(input + download);
+            expectSubset(proxy, {
+                alpn: [uploadAlpn],
+                'xhttp-opts': { 'download-settings': { alpn: [downloadAlpn] } },
+            });
+            expect(
+                ProxyUtils.parse(produceExternal('Loon', proxy)),
+            ).to.deep.equal([proxy]);
+        }
+    });
+
+    it('selects Loon XHTTP main ALPN by security', function () {
         const proxy = {
             type: 'vless',
             name: 'Main',
@@ -1435,7 +1462,12 @@ describe('Proxy text producers', function () {
             [{ type: 'vmess', alpn: ['h3'] }, 'XHTTP alpn must be http/1.1'],
             [{ ...reality, tls: true, alpn: ['h3'] }, 'XHTTP alpn must be h2'],
             [{ ...trojan, ...reality, alpn: ['h3'] }, 'XHTTP alpn must be h2'],
-            [{ tls: true, alpn: ['h2', 'h3'] }, 'only a single ALPN'],
+            [{ tls: false, alpn: ['h3', 'h2'] }, 'XHTTP alpn must be http/1.1'],
+            [{ ...reality, alpn: ['http/1.1', 'h3'] }, 'XHTTP alpn must be h2'],
+            [
+                { tls: true, alpn: ['h4', 'unknown'] },
+                'XHTTP alpn must be h3 or h2 or http/1.1',
+            ],
         ]) {
             const { result, errors } = captureErrors(() =>
                 produceInternal('Loon', { ...proxy, ...settings }),
@@ -1447,9 +1479,17 @@ describe('Proxy text producers', function () {
         expect(
             produceExternal('Loon', { ...proxy, tls: false }),
         ).not.to.include(',alpn=');
-        expect(
-            produceExternal('Loon', { ...proxy, ...trojan, alpn: ['h3'] }),
-        ).to.include(',alpn="h3"');
+        for (const [settings, alpn] of [
+            [{ tls: false, alpn: ['h3', 'http/1.1'] }, 'http/1.1'],
+            [{ tls: true, alpn: ['http/1.1', 'h2', 'h3'] }, 'h3'],
+            [{ tls: true, alpn: 'http/1.1, h2, unknown' }, 'h2'],
+            [{ ...reality, tls: true, alpn: ['h3', 'h2'] }, 'h2'],
+            [{ ...trojan, alpn: ['h2', 'h3'] }, 'h3'],
+        ]) {
+            expect(
+                produceExternal('Loon', { ...proxy, ...settings }),
+            ).to.include(`,alpn="${alpn}"`);
+        }
     });
 
     it('rejects incomplete REALITY for Loon XHTTP downloads', function () {
@@ -1497,9 +1537,7 @@ describe('Proxy text producers', function () {
         for (const [settings, reason] of [
             [{ ...reality, tls: false }, realityConflict],
             [{ ...reality, tls: 'false' }, realityConflict],
-            [{ alpn: ['h2', 'http/1.1'] }, 'a single ALPN'],
-            [{ alpn: ['h2,http/1.1'] }, 'a single ALPN'],
-            [{ alpn: 'h2,http/1.1' }, 'a single ALPN'],
+            [{ alpn: ['h2', 'h3'] }, 'xhttp-download-alpn must be http/1.1'],
             [{ alpn: ['h2'] }, 'xhttp-download-alpn must be http/1.1'],
             [
                 { tls: false, alpn: ['h3'] },
@@ -1507,8 +1545,16 @@ describe('Proxy text producers', function () {
             ],
             [{ ...reality, alpn: ['h3'] }, 'xhttp-download-alpn must be h2'],
             [
+                { ...reality, alpn: ['h3', 'http/1.1'] },
+                'xhttp-download-alpn must be h2',
+            ],
+            [
                 { tls: true, alpn: ['unknown'] },
-                'xhttp-download-alpn must be http/1.1 or h2 or h3',
+                'xhttp-download-alpn must be h3 or h2 or http/1.1',
+            ],
+            [
+                { tls: true, alpn: ['h4', 'unknown'] },
+                'xhttp-download-alpn must be h3 or h2 or http/1.1',
             ],
             [{ ...reality, 'skip-cert-verify': true }, certificateConflict],
             [{ ...reality, 'skip-cert-verify': 'true' }, certificateConflict],
@@ -1529,15 +1575,31 @@ describe('Proxy text producers', function () {
             expect(errors[0]).to.include(reason);
         }
 
-        for (const settings of [
-            { alpn: ['http/1.1'] },
-            { tls: true, alpn: ['http/1.1'] },
-            { tls: true, alpn: ['h2'] },
-            { tls: 'true', alpn: ['h3'] },
-            { ...reality, alpn: ['h2'] },
+        for (const [settings, alpn] of [
+            [{ alpn: ['http/1.1'] }, 'http/1.1'],
+            [{ alpn: ['h2', 'http/1.1'] }, 'http/1.1'],
+            [{ alpn: ['h2, http/1.1'] }, 'http/1.1'],
+            [{ alpn: 'h2, http/1.1' }, 'http/1.1'],
+            [{ tls: true, alpn: ['http/1.1'] }, 'http/1.1'],
+            [{ tls: true, alpn: ['http/1.1', 'h2'] }, 'h2'],
+            [{ tls: 'true', alpn: ['http/1.1', 'h2', 'h3'] }, 'h3'],
+            [{ ...reality, alpn: ['h3', 'h2'] }, 'h2'],
         ]) {
             expect(produceExternal('Loon', makeProxy(settings))).to.include(
-                `,xhttp-download-alpn=${settings.alpn[0]}`,
+                `,xhttp-download-alpn=${alpn}`,
+            );
+        }
+
+        for (const settings of [{}, { tls: true }, reality]) {
+            const [proxy] = ProxyUtils.parse(
+                JSON.stringify(makeProxy(settings)),
+            );
+            expect(proxy).not.to.have.property('alpn');
+            expect(
+                proxy['xhttp-opts']['download-settings'],
+            ).not.to.have.property('alpn');
+            expect(produceExternal('Loon', proxy)).not.to.match(
+                /,(?:alpn|xhttp-download-alpn)=/,
             );
         }
 
