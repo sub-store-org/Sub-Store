@@ -2532,6 +2532,31 @@ describe('VMess and VLESS parser coverage', function () {
                 },
             });
         });
+
+        it('parses Shadowrocket VLESS shares with a plain address', function () {
+            const proxy = parseOne(
+                `vless://${UUID}@shadowrocket-vless.example.com:443?obfs=websocket&obfsParam=ws.shadow.example.com&path=/shadow&remarks=Shadowrocket%20VLESS&tls=1&peer=sni.shadow.example.com&udp=1&fingerprint=safari`,
+            );
+
+            expectSubset(proxy, {
+                type: 'vless',
+                name: 'Shadowrocket VLESS',
+                server: 'shadowrocket-vless.example.com',
+                port: 443,
+                uuid: UUID,
+                tls: true,
+                sni: 'sni.shadow.example.com',
+                udp: true,
+                'client-fingerprint': 'safari',
+                network: 'ws',
+                'ws-opts': {
+                    path: '/shadow',
+                    headers: {
+                        Host: 'ws.shadow.example.com',
+                    },
+                },
+            });
+        });
     });
 });
 
