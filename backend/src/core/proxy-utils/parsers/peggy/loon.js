@@ -28,6 +28,12 @@ const grammars = String.raw`
     const shadowTLS = {};
     const $ = {};
 
+    function setXhttpAlpn(endpoint, isDownload = false) {
+        const { protocols, httpVersion } = options.getLoonXhttpAlpnSettings(endpoint, isDownload);
+        // An explicit default keeps other formats from inheriting the upload ALPN.
+        endpoint.alpn = protocols.length ? protocols : [httpVersion];
+    }
+
     function handleTransport() {
         if (transport.type === "tcp") { /* do nothing */ }
         else if (transport.type === "ws") {
@@ -62,13 +68,13 @@ const grammars = String.raw`
             }
             proxy.network = "xhttp";
             proxy.udp ??= false;
-            proxy.alpn ??= [options.getLoonXhttpAlpnSettings(proxy).defaultAlpn];
+            setXhttpAlpn(proxy);
             if (transport.path != null) xhttpOpts.path = transport.path;
             if (transport.host != null) xhttpOpts.host = transport.host;
             const download = xhttpOpts["download-settings"];
             if (download) {
                 download.tls ??= Boolean(download["reality-opts"]?.["public-key"]);
-                download.alpn ??= [options.getLoonXhttpAlpnSettings(download, true).defaultAlpn];
+                setXhttpAlpn(download, true);
                 const fingerprint = loonClientFingerprint(download._loon_tls_profile);
                 if (fingerprint) download["client-fingerprint"] = fingerprint;
             }

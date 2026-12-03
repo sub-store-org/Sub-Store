@@ -88,8 +88,8 @@ function appendTlsProfile(result, proxy) {
     if (tlsProfile) result.append(`,tls-profile=${tlsProfile}`);
 }
 
-function appendAlpn(result, proxy, isXhttp = false) {
-    const alpn = isXhttp ? getLoonXhttpAlpn(proxy) : getLoonAlpn(proxy);
+function appendAlpn(result, proxy) {
+    const alpn = getLoonAlpn(proxy);
     if (alpn) result.append(`,alpn="${alpn}"`);
 }
 
@@ -124,7 +124,9 @@ function appendXhttp(result, proxy) {
     if (download?.plugin || download?.['shadow-tls-opts']) {
         throw new Error('Loon XHTTP download-settings do not support plugins');
     }
-    validateLoonXhttpXmux(xhttp);
+    const { protocols, httpVersion } = getLoonXhttpAlpnSettings(proxy);
+    const downloadAlpn = download && getLoonXhttpAlpnSettings(download, true);
+    validateLoonXhttpXmux(xhttp, httpVersion, downloadAlpn?.httpVersion);
 
     let options = xhttp;
     if (download) {
@@ -156,8 +158,6 @@ function appendXhttp(result, proxy) {
             );
         }
 
-        const alpn = getLoonXhttpAlpn(download, true);
-
         const fingerprint = download.fingerprint ?? download['tls-fingerprint'];
         const pubkeyFingerprint = download['tls-pubkey-sha256'];
         const skipCertVerify = download['skip-cert-verify'];
@@ -179,7 +179,7 @@ function appendXhttp(result, proxy) {
                 server: server.trim(),
                 port,
                 host: getXhttpHost(download),
-                alpn,
+                alpn: downloadAlpn.protocols.join(',') || undefined,
                 servername: download.servername ?? download.sni,
                 fingerprint: hasReality ? undefined : fingerprint,
                 'tls-pubkey-sha256': hasReality ? undefined : pubkeyFingerprint,
@@ -196,10 +196,12 @@ function appendXhttp(result, proxy) {
     ]) {
         if (value != null) result.append(`,${key}=${formatLoonValue(value)}`);
     }
+    if (protocols.length) result.append(`,alpn="${protocols.join(',')}"`);
     for (const [key, field] of Object.entries(LOON_XHTTP_FIELDS)) {
         const value = _.get(options, field);
-        if (value != null)
-            result.append(`,xhttp-${key}=${formatLoonValue(value)}`);
+        if (value == null) continue;
+        const formatted = formatLoonValue(value, key === 'download-alpn');
+        result.append(`,xhttp-${key}=${formatted}`);
     }
     for (const [option, headers] of [
         ['xhttp-header', xhttp?.headers],
@@ -277,24 +279,6 @@ function getLoonAlpn(proxy) {
         .map((item) => `${item}`.trim())
         .filter((item) => item !== '')
         .join(',');
-}
-
-function getLoonXhttpAlpn(endpoint, isDownload = false) {
-    const value = getLoonAlpn(endpoint);
-    if (!value) return;
-
-    const candidates = value.split(',').map((item) => item.trim());
-    const { priority } = getLoonXhttpAlpnSettings(endpoint, isDownload);
-    const alpn = priority.find((protocol) => candidates.includes(protocol));
-    if (!alpn) {
-        const field = isDownload ? 'xhttp-download-alpn' : 'XHTTP alpn';
-        throw new Error(
-            `Loon ${field} must be ${priority.join(
-                ' or ',
-            )} for the configured security`,
-        );
-    }
-    return alpn;
 }
 
 function getLoonTlsProfile(proxy) {
@@ -536,7 +520,7 @@ function trojan(proxy) {
         'skip-cert-verify',
     );
     appendTlsProfile(result, proxy);
-    if (!isGrpc) appendAlpn(result, proxy, isXhttp);
+    if (!isGrpc && !isXhttp) appendAlpn(result, proxy);
 
     if (isReality) {
         appendReality(result, proxy);
@@ -695,8 +679,8 @@ function vmess(proxy) {
         'skip-cert-verify',
     );
     if (proxy.tls || isReality) appendTlsProfile(result, proxy);
-    if (!isGrpc && (proxy.tls || isReality || isXhttp)) {
-        appendAlpn(result, proxy, isXhttp);
+    if (!isGrpc && !isXhttp && (proxy.tls || isReality)) {
+        appendAlpn(result, proxy);
     }
 
     if (isReality) {
@@ -869,8 +853,8 @@ function vless(proxy) {
         'skip-cert-verify',
     );
     if (proxy.tls || isReality || isXtls) appendTlsProfile(result, proxy);
-    if (!isGrpc && (proxy.tls || isReality || isXtls || isXhttp)) {
-        appendAlpn(result, proxy, isXhttp);
+    if (!isGrpc && !isXhttp && (proxy.tls || isReality || isXtls)) {
+        appendAlpn(result, proxy);
     }
 
     appendVlessEncryption(result, proxy.encryption);
