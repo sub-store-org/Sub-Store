@@ -14,7 +14,13 @@
 <table>
 <tbody>
 <tr>
-<td width="180"><a href="https://mtnapi.com/r/cvctl"><img src="./assets/banners/mtnapi.png" alt="Thordata" width="150"></a></td>
+<td width="180"><a href="https://www.rapidproxy.io/?ref=sub"><img src="./assets/banners/rapidproxy.jpg" alt="rapidproxy" width="150"></a></td>
+<td><a href="https://www.rapidproxy.io/?ref=sub">RapidProxy</a> — 全球住宅代理服务
+RapidProxy 提供 90M+ 住宅 IP，覆盖 195+ 个国家和地区，支持 HTTP(S)/SOCKS5、轮换与粘性会话，可灵活配置国家和地区定位，适用于网络访问、数据采集及代理连接测试。流量永不过期，在线率达 99.99%。
+<br/>使用优惠码 RAPID10，享受 10% 折扣。<br/><a href="https://www.rapidproxy.io/?ref=sub">访问 RapidProxy</a></td>
+</tr>
+<tr>
+<td width="180"><a href="https://mtnapi.com/r/cvctl"><img src="./assets/banners/mtnapi.png" alt="mtnapi" width="150"></a></td>
 <td><a href="https://mtnapi.com/r/cvctl">千山算力</a> 是一家稳定、低价的 AI 服务中转商，GPT 模型最低倍率 0.07x，支持 GPT 2.6 最新生图模型，价格最低 0.05/张，每周四限时活动，不定期开展福利，支持开票，欢迎广大用户接入。<a href="https://mtnapi.com/r/cvctl">注册使用</a></td>
 </tr>
 <tr>
