@@ -4762,6 +4762,22 @@ describe('Proxy text producers', function () {
         );
     });
 
+    it('round-trips REALITY ML-DSA-65 keys between VLESS links and Surge', function () {
+        const link = `vless://${UUID}@192.0.2.1:443?security=reality&pbk=${'A'.repeat(43)}`;
+        for (const key of ['a+/8/38=', 'a-_8_38']) {
+            const pqv = `&pqv=${encodeURIComponent(key)}`;
+            const [proxy] = ProxyUtils.parse(`${link}${pqv}#RAW`);
+
+            for (const target of ['Surge', 'SurgeMac']) {
+                const output = produceExternal(target, proxy);
+                expect(output).to.include(`,reality-mldsa65-verify=${key}`);
+                const [reparsed] = ProxyUtils.parse(output);
+                expect(reparsed._pqv).to.equal(key);
+                expect(produceExternal('URI', reparsed)).to.include(pqv);
+            }
+        }
+    });
+
     it('round-trips Surge VLESS XHTTP modes', function () {
         const prefix = `XHTTP=vless,example.com,443,username=${UUID},xhttp=true,xhttp-path=/path,xhttp-host=cdn.example.com`;
         for (const mode of [

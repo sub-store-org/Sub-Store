@@ -677,7 +677,9 @@ vmess_aead = comma "vmess-aead" equals flag:bool { proxy.aead = flag; }
 // shortcut: keep text IDs as given, convert them to UUIDv5 when a target requires it.
 vless_username = comma "username" equals value:quoted_value { proxy.uuid = value.trim(); }
 vless_option = comma key:("flow"/"encryption") equals value:quoted_value { proxy[key] = value.trim(); }
-reality_option = comma "reality-" key:("public-key"/"short-id") equals value:quoted_value { $set(proxy, "reality-opts." + key, value.trim()); }
+reality_option
+    = comma "reality-mldsa65-verify" equals value:quoted_value { proxy._pqv = value.trim(); }
+    / comma "reality-" key:("public-key"/"short-id") equals value:quoted_value { $set(proxy, "reality-opts." + key, value.trim()); }
 client_random_auth_key = comma "client-random-auth-key" equals value:$[^,]* { proxy["client-random-auth-key"] = stripQuotes(value); }
 
 method = comma "encrypt-method" equals cipher:cipher {

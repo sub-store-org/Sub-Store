@@ -600,6 +600,16 @@ function appendVlessParams(result, proxy) {
         if (reality['short-id']) {
             result.append(`,reality-short-id=${reality['short-id']}`);
         }
+        if (isNotBlank(proxy._pqv)) {
+            const verifyKey = proxy._pqv.trim();
+            // shortcut: validate serialization syntax only; decode if key validity is ever required here.
+            if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(verifyKey)) {
+                throw new Error(
+                    'VLESS reality-mldsa65-verify must be base64 or base64url',
+                );
+            }
+            result.append(`,reality-mldsa65-verify=${verifyKey}`);
+        }
         result.appendIfPresent(`,sni="${proxy.sni}"`, 'sni');
         appendAlpn(result, proxy);
         appendClientFingerprint(result, proxy);
