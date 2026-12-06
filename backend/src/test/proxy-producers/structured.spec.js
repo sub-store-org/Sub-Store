@@ -6479,6 +6479,80 @@ describe('Proxy structured producers', function () {
         });
     });
 
+    for (const [description, reality] of [
+        ['Reality inheritance', {}],
+        [
+            'an explicit empty Reality public key',
+            { 'reality-opts': { 'public-key': '' } },
+        ],
+        [
+            'an explicit Reality public key',
+            {
+                'reality-opts': {
+                    'public-key': 'download-pubkey',
+                    'short-id': 'cd',
+                },
+            },
+        ],
+    ]) {
+        it(`preserves ${description} for the download in Mihomo XHTTP YAML`, function () {
+            const downloadSettings = {
+                server: 'download.example.com',
+                port: 8443,
+                tls: true,
+                path: '/download',
+                ...reality,
+            };
+            const parsed = ProxyUtils.parse(`proxies:
+  - name: XHTTP Reality
+    type: vless
+    server: upload.example.com
+    port: 443
+    uuid: ${UUID}
+    network: xhttp
+    tls: true
+    reality-opts: {public-key: upload-pubkey, short-id: ab}
+    xhttp-opts:
+      path: /xhttp
+      mode: stream-up
+      download-settings: ${JSON.stringify(downloadSettings)}
+`);
+            const { proxies } = loadProducedYaml('Mihomo', parsed);
+
+            expect(proxies).to.have.length(1);
+            expect(proxies[0]['xhttp-opts']['download-settings']).to.deep.equal(
+                downloadSettings,
+            );
+            expect(proxies[0]).to.not.have.property('_mihomo_xhttp_download');
+        });
+    }
+
+    it('disables inherited Reality in Mihomo when a VLESS XHTTP URI specifies download TLS', function () {
+        const extra = encodeURIComponent(
+            JSON.stringify({
+                downloadSettings: {
+                    address: 'download.example.com',
+                    port: 8443,
+                    security: 'tls',
+                    xhttpSettings: { path: '/download' },
+                },
+            }),
+        );
+        const parsed = ProxyUtils.parse(
+            `vless://${UUID}@upload.example.com:443?type=xhttp&mode=stream-up&security=reality&pbk=upload-pubkey&sid=ab&extra=${extra}#XHTTP%20Reality`,
+        );
+        const { proxies } = loadProducedYaml('Mihomo', parsed);
+
+        expect(proxies).to.have.length(1);
+        expect(proxies[0]['xhttp-opts']['download-settings']).to.deep.equal({
+            server: 'download.example.com',
+            port: 8443,
+            tls: true,
+            path: '/download',
+            'reality-opts': { 'public-key': '' },
+        });
+    });
+
     it('blocks Mihomo xhttp reality-opts inheritance when upload has reality-opts but download does not', function () {
         const proxy = {
             type: 'vless',

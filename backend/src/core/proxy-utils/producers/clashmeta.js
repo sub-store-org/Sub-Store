@@ -277,11 +277,10 @@ export default function ClashMeta_Producer() {
                     // 配置，以及继承根配置默认值后的嵌套
                     // `download-settings`。
 
-                    // 1. mihomo 似乎不支持上行/下行有一个为 tls 一个不为 tls. 但是这跟转换无关了
-                    // 2. 下行有 tls 且上行有 reality-opts 且下行无 reality-opts →
-                    //    补 reality-opts: { public-key: '' }，阻断 reality 继承
+                    // 原生 mihomo 配置省略下行 reality-opts 时会继承上行。
                     if (
                         proxy.network === 'xhttp' &&
+                        !proxy._mihomo_xhttp_download &&
                         proxy['xhttp-opts']?.['download-settings']
                     ) {
                         const ds = proxy['xhttp-opts']['download-settings'];

@@ -2723,6 +2723,13 @@ function Clash_All() {
         if (proxy.type === 'vmess') {
             proxy.cipher = normalizeVmessSecurity(proxy.cipher);
         }
+        if (
+            proxy.type === 'vless' &&
+            proxy.network === 'xhttp' &&
+            isPlainObject(proxy['xhttp-opts']?.['download-settings'])
+        ) {
+            proxy._mihomo_xhttp_download = true;
+        }
 
         return proxy;
     };
