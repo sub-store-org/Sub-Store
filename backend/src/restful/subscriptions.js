@@ -46,7 +46,7 @@ export default function register($app) {
 }
 
 // subscriptions API
-async function getFlowInfo(req, res) {
+export async function getFlowInfo(req, res) {
     let { name } = req.params;
     let { url } = req.query;
     if (url) {
