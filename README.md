@@ -74,7 +74,7 @@ Sub-Store also supports a configurable browser CORS allowlist for the backend AP
 
 ## Surge Information Panel
 
-`flow-panel.min.js` is a `generic` script that shows the remaining data and expiry date of your subscriptions in a Surge [Information Panel](https://manual.nssurge.com/others/panel.html). It reads the data stored by Sub-Store and uses the same logic as `/api/sub/flow/:name`, so one line is shown per subscription (nothing is merged).
+`flow-panel.min.js` is a `generic` script that shows the remaining data and expiry date of your subscriptions in a Surge Information Panel. It reads the data stored by Sub-Store and uses the same logic as `/api/sub/flow/:name`, so one line is shown per subscription (nothing is merged).
 
 ```
 [Panel]
