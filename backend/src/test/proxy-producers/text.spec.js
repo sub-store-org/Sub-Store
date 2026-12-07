@@ -3458,7 +3458,98 @@ describe('Proxy text producers', function () {
         ).to.equal(key);
     });
 
-    it('filters keyed TrustTunnel nodes from unsupported targets, including SurgeMac Mihomo external mode', function () {
+    it('requires a hostname for SNI on keyed TrustTunnel policies', function () {
+        const options =
+            '443,username=user,password=pass,client-random-auth-key=00112233445566778899aabbccddeeff';
+        const proxies = ProxyUtils.parse(
+            [
+                `No SNI IPv4=trust-tunnel,192.0.2.1,${options}`,
+                `No SNI IPv6=trust-tunnel,[2001:db8::1],${options}`,
+                `Disabled SNI=trust-tunnel,trust.example.com,${options},sni=off`,
+                `Explicit SNI=trust-tunnel,192.0.2.1,${options},sni=trust.example.com`,
+            ].join('\n'),
+        );
+        expect(proxies).to.have.length(4);
+
+        const { result, errors } = captureErrors(() =>
+            produceInternal('Surge', proxies),
+        );
+        expect(result).to.have.length(1);
+        expect(result[0])
+            .to.include('Explicit SNI=trust-tunnel,192.0.2.1,443')
+            .and.to.include(',sni="trust.example.com"');
+        expect(errors).to.have.length(3);
+        for (const error of errors) {
+            expect(error)
+                .to.include('client-random-auth-key')
+                .and.to.include('SNI');
+        }
+    });
+
+    it('round-trips TrustTunnel client-random-prefix in Surge and preserves it in JSON', function () {
+        const longestPrefix = 'ab'.repeat(32);
+        for (const [value, prefix, network] of [
+            ['00aabb', '00aabb', undefined],
+            ["'A0b0/F0f0'", 'A0b0/F0f0', 'h3'],
+            [`"${longestPrefix}"`, longestPrefix, undefined],
+        ]) {
+            const h3 = network === 'h3' ? ',h3=true' : '';
+            const [proxy] = ProxyUtils.parse(
+                `Prefixed TrustTunnel=trust-tunnel,192.0.2.1,443,username=user,password=pass,client-random-prefix=${value}${h3}`,
+            );
+            expect(proxy['client-random-prefix']).to.equal(prefix);
+            for (const target of ['Surge', 'SurgeMac']) {
+                const output = produceExternal(target, proxy, {
+                    useMihomoExternal: true,
+                });
+                expect(output).to.include(`,client-random-prefix=${prefix}`);
+                const [roundTripped] = ProxyUtils.parse(output);
+                expect(roundTripped['client-random-prefix']).to.equal(prefix);
+                expect(roundTripped.network).to.equal(network);
+            }
+            expect(
+                produceInternal('JSON', proxy)[0]['client-random-prefix'],
+            ).to.equal(prefix);
+        }
+    });
+
+    it('rejects invalid TrustTunnel client-random-prefix values and conflicts with auth keys', function () {
+        const policy =
+            'trust-tunnel,trust.example.com,443,username=user,password=pass';
+        const lines = [
+            '',
+            'abc',
+            'ab/',
+            'ab/zz',
+            'aabb/ff',
+            'ab/ff/ff',
+            'ab'.repeat(33),
+        ].map(
+            (value, i) =>
+                `Invalid Prefix ${i}=${policy},client-random-prefix=${value}`,
+        );
+        lines.push(
+            `Conflicting Options=${policy},client-random-prefix=aabb,client-random-auth-key=abcd`,
+        );
+        const proxies = ProxyUtils.parse(lines.join('\n'));
+        expect(proxies).to.have.length(lines.length);
+
+        const { result, errors } = captureErrors(() =>
+            produceInternal('Surge', proxies),
+        );
+        expect(result).to.deep.equal([]);
+        expect(errors).to.have.length(lines.length);
+        for (const error of errors.slice(0, -1)) {
+            expect(error)
+                .to.include('client-random-prefix')
+                .and.to.include('hex');
+        }
+        expect(errors[errors.length - 1]).to.include(
+            'client-random-prefix cannot be combined with client-random-auth-key',
+        );
+    });
+
+    it('filters TrustTunnel client-random options from unsupported targets, including SurgeMac Mihomo external mode', function () {
         const plain = {
             type: 'trusttunnel',
             name: 'Plain TrustTunnel',
@@ -3467,16 +3558,19 @@ describe('Proxy text producers', function () {
             username: 'user',
             password: 'pass',
         };
-        const key = '00112233445566778899aabbccddeeff';
-        const keyed = {
+        const options = [
+            ['client-random-auth-key', '00112233445566778899aabbccddeeff'],
+            ['client-random-prefix', 'a0b0/f0f0'],
+        ];
+        const withOptions = options.map(([field, value]) => ({
             ...plain,
-            name: 'Keyed TrustTunnel',
-            'client-random-auth-key': key,
-        };
+            name: `TrustTunnel with ${field}`,
+            [field]: value,
+        }));
         const opts = { 'include-unsupported-proxy': true };
         for (const target of ['Mihomo', 'Shadowrocket', 'SurgeMac']) {
             const { result, errors } = captureErrors(() =>
-                produceInternal(target, [keyed, plain], {
+                produceInternal(target, [...withOptions, plain], {
                     ...opts,
                     mihomoExternal: target === 'SurgeMac',
                 }),
@@ -3487,12 +3581,14 @@ describe('Proxy text producers', function () {
             } else {
                 expect(result[0].name).to.equal(plain.name);
             }
-            expect(errors).to.have.length(1);
-            expect(errors[0])
-                .to.include(target === 'SurgeMac' ? 'Mihomo' : target)
-                .and.to.include('client-random-auth-key')
-                .and.to.include(keyed.name)
-                .and.not.to.include(key);
+            expect(errors).to.have.length(options.length);
+            for (const [i, [field, value]] of options.entries()) {
+                expect(errors[i])
+                    .to.include(target === 'SurgeMac' ? 'Mihomo' : target)
+                    .and.to.include(`does not support ${field} for TrustTunnel`)
+                    .and.to.include(withOptions[i].name)
+                    .and.not.to.include(value);
+            }
         }
     });
 

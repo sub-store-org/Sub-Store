@@ -6,7 +6,7 @@ import {
     quoteProxyValue,
     supportsVlessTransportSecurity,
 } from './utils';
-import { isNotBlank, getIfNotBlank, isIPv6, isPlainObject } from '@/utils';
+import { isNotBlank, getIfNotBlank, isIPv4, isIPv6, isPlainObject } from '@/utils';
 import $ from '@/core/app';
 import { isMihomoEchEnabled, normalizeInlineEchConfigList } from '../ech-utils';
 import { SURGE_XHTTP_FIELDS } from '../surge-xhttp';
@@ -466,18 +466,55 @@ function anytls(proxy) {
     return result.toString();
 }
 function trusttunnel(proxy) {
+    const hasAuthKey = isPresent(proxy, 'client-random-auth-key');
+    const hasPrefix = isPresent(proxy, 'client-random-prefix');
+    if (hasAuthKey && hasPrefix) {
+        throw new Error(
+            'TrustTunnel client-random-prefix cannot be combined with client-random-auth-key',
+        );
+    }
+
     const result = new Result(proxy);
     result.append(`${proxy.name}=trust-tunnel,${proxy.server},${proxy.port}`);
     result.appendIfPresent(`,username="${proxy.username}"`, 'username');
     result.appendIfPresent(`,password="${proxy.password}"`, 'password');
-    if (isPresent(proxy, 'client-random-auth-key')) {
+    if (hasAuthKey) {
         const key = stripSurgeQuotes(proxy['client-random-auth-key']);
         if (typeof key !== 'string' || !/^[0-9a-f]+$/i.test(key)) {
             throw new Error(
                 'TrustTunnel client-random-auth-key must be a hex string',
             );
         }
+        const sni = stripSurgeQuotes(proxy.sni ?? proxy.server);
+        if (
+            proxy['disable-sni'] ||
+            !isNotBlank(sni) ||
+            sni.toLowerCase() === 'off' ||
+            isIPv4(sni) ||
+            isIPv6(sni.replace(/^\[(.*)\]$/, '$1'))
+        ) {
+            throw new Error(
+                'TrustTunnel client-random-auth-key requires SNI with a hostname',
+            );
+        }
         result.append(`,client-random-auth-key=${key}`);
+    } else if (hasPrefix) {
+        const value = stripSurgeQuotes(proxy['client-random-prefix']);
+        const parts = typeof value === 'string' ? value.split('/') : [];
+        if (
+            parts.length === 0 ||
+            parts.length > 2 ||
+            parts.some(
+                (part) =>
+                    !/^(?:[0-9a-f]{2}){1,32}$/i.test(part) ||
+                    part.length !== parts[0].length,
+            )
+        ) {
+            throw new Error(
+                'TrustTunnel client-random-prefix must contain 1 to 32 hex-encoded bytes with an optional hex mask of the same length',
+            );
+        }
+        result.append(`,client-random-prefix=${value}`);
     }
     appendHeaders(result, proxy);
     warnMaxStreamsIfNeeded(proxy);

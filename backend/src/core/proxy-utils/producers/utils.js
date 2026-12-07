@@ -59,16 +59,20 @@ export function isTrojanGrpcH2c(proxy) {
     );
 }
 
-export function supportsTrustTunnelClientRandomAuth(proxy, targetPlatform) {
+export function supportsTrustTunnelClientRandomOptions(proxy, targetPlatform) {
     if (
         proxy.type !== 'trusttunnel' ||
-        !isPresent(proxy, 'client-random-auth-key') ||
         ['surge', 'surgemac', 'json'].includes(targetPlatform.toLowerCase())
     ) {
         return true;
     }
+    const field = ['client-random-auth-key', 'client-random-prefix'].find(
+        (key) => isPresent(proxy, key),
+    );
+    if (!field) return true;
+
     $.error(
-        `Target platform ${targetPlatform} does not support client-random-auth-key for TrustTunnel proxy ${
+        `Target platform ${targetPlatform} does not support ${field} for TrustTunnel proxy ${
             proxy.name || `${proxy.server}:${proxy.port}`
         }. Proxy has been filtered.`,
     );

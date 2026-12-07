@@ -543,7 +543,7 @@ anytls = tag equals "anytls" address (passwordk/reuse/tls_fingerprint/client_fin
     proxy.type = "anytls";
     proxy.tls = true;
 }
-trust_tunnel = tag equals "trust-tunnel" address (usernamek/passwordk/client_random_auth_key/headers/max_streams/reuse/tls_fingerprint/client_fingerprint/tls_verification/client_cert/ech_config/sni/cert_verify_name/alpn/h3/proxy_policy_parameter/others)* {
+trust_tunnel = tag equals "trust-tunnel" address (usernamek/passwordk/client_random_option/headers/max_streams/reuse/tls_fingerprint/client_fingerprint/tls_verification/client_cert/ech_config/sni/cert_verify_name/alpn/h3/proxy_policy_parameter/others)* {
     proxy.type = "trusttunnel";
     proxy.tls = true;
 }
@@ -680,7 +680,7 @@ vless_option = comma key:("flow"/"encryption") equals value:quoted_value { proxy
 reality_option
     = comma "reality-mldsa65-verify" equals value:quoted_value { proxy._pqv = value.trim(); }
     / comma "reality-" key:("public-key"/"short-id") equals value:quoted_value { $set(proxy, "reality-opts." + key, value.trim()); }
-client_random_auth_key = comma "client-random-auth-key" equals value:$[^,]* { proxy["client-random-auth-key"] = stripQuotes(value); }
+client_random_option = comma key:("client-random-auth-key"/"client-random-prefix") equals value:$[^,]* { proxy[key] = stripQuotes(value); }
 
 method = comma "encrypt-method" equals cipher:cipher {
     proxy.cipher = cipher;
