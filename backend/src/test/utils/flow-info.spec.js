@@ -252,14 +252,14 @@ describe('flow info', function () {
 
         it('renders egern and json outputs', async function () {
             const egern = await render.buildFlowInfoOutput(
-                'sub=b&target=egern&backgroundColor=%23112233',
+                'sub=b&target=egern&icon=chart.bar&style=good',
             );
-            expect(egern.type).to.equal('widget');
-            expect(egern.backgroundColor).to.equal('#112233');
-            expect(egern.children[0].text).to.equal('订阅流量');
-            expect(egern.children[1].text).to.equal(
-                'Bee: 已用 2GB / 4GB  剩余 2GB',
-            );
+            expect(egern).to.deep.equal({
+                title: '订阅流量',
+                content: 'Bee: 已用 2GB / 4GB  剩余 2GB',
+                style: 'good',
+                icon: 'chart.bar',
+            });
 
             const json = await render.buildFlowInfoOutput('sub=b&target=json');
             expect(json.title).to.equal('订阅流量');

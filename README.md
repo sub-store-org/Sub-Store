@@ -126,9 +126,8 @@ Arguments are joined by `&` (values may be URL-encoded), or passed as a JSON obj
 | `dateFormat` | `YYYY-MM-DD` | Tokens: `YYYY` `MM` `DD` `HH` `mm` `ss` |
 | `concurrency` | `3` | Subscriptions fetched at the same time (1-10) |
 | `timeout` | | Timeout of a single subscription, in seconds |
-| `icon`, `iconColor`, `style` | | Surge only |
+| `icon`, `iconColor`, `style` | | Surge / Egern (same output as Surge) |
 | `icon`, `backgroundColor`, `url` | | Stash only |
-| `backgroundColor`, `textColor` | | Egern widget only |
 
 Template variables: `{name}` `{rawName}` `{used}` `{upload}` `{download}` `{total}` `{remaining}` `{percent}` `{remainingPercent}` `{expire}` `{expireDays}` `{resetDays}` `{planName}` `{appUrl}` `{index}` `{count}` (`{error}` in `errorLine`). A segment wrapped in `[...]` is dropped when any variable inside it is empty, e.g. `{name}: {used}[ / {total}][ until {expire}]`. Use `\[`, `\]`, `\{`, `\}` for literal brackets and `\n` for a new line.
 

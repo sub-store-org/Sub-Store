@@ -234,32 +234,9 @@ export function renderOutput(target, { title, content }, options = {}) {
                 content,
                 htmlMessage: escapeHtml(content).replace(/\n/g, '<br>'),
             };
-        case 'egern': {
-            const lines = `${content}`.split('\n');
-            const textColor = options.textColor || '#FFFFFF';
-            return pick({
-                type: 'widget',
-                backgroundColor: options.backgroundColor,
-                padding: 16,
-                gap: 4,
-                children: [
-                    {
-                        type: 'text',
-                        text: title,
-                        font: { size: 'headline', weight: 'bold' },
-                        textColor,
-                    },
-                    ...lines.map((text) => ({
-                        type: 'text',
-                        text,
-                        font: { size: 'footnote' },
-                        textColor,
-                    })),
-                ],
-            });
-        }
         case 'json':
             return { title, content, subscriptions: options.items || [] };
+        case 'egern':
         case 'surge':
         default:
             return pick({
