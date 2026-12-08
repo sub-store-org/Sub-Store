@@ -231,14 +231,20 @@ export function getWireGuardAddressWithCIDR(proxy = {}, family = 'ipv4') {
     }`;
 }
 
-export function produceProxyListOutput(list, type, opts = {}) {
-    // These formats have no per-proxy ECN setting.
-    list = list.map((proxy) => {
-        if (!Object.hasOwn(proxy, 'ecn')) return proxy;
-        const config = { ...proxy };
-        delete config.ecn;
-        return config;
-    });
+export function produceProxyListOutput(
+    list,
+    type,
+    opts = {},
+    { preserveEcn = false } = {},
+) {
+    if (!preserveEcn) {
+        list = list.map((proxy) => {
+            if (!Object.hasOwn(proxy, 'ecn')) return proxy;
+            const config = { ...proxy };
+            delete config.ecn;
+            return config;
+        });
+    }
 
     if (type === 'internal') return list;
 

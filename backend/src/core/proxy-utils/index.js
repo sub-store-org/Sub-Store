@@ -443,6 +443,7 @@ function produce(proxies, targetPlatform, type, opts = {}) {
     }
 
     const normalizedTarget = String(targetPlatform).toLowerCase();
+    const isStashTarget = normalizedTarget === 'stash';
     const isSurgeStyleTarget = ['surge', 'surgemac', 'surfboard'].includes(
         normalizedTarget,
     );
@@ -600,7 +601,9 @@ function produce(proxies, targetPlatform, type, opts = {}) {
                 proxy.ports = proxy.ports.replace(/\//g, ',');
             }
             if (!proxy.port) {
-                proxy.port = getRandomPort(proxy.ports);
+                const allPorts =
+                    isStashTarget && ['*', 'all'].includes(proxy.ports);
+                proxy.port = getRandomPort(allPorts ? '1-65535' : proxy.ports);
             }
         }
         if (proxy.type === 'wireguard') {
@@ -693,7 +696,7 @@ function supportsRootProxyHeaders(proxy, targetPlatform) {
         return proxy.type === 'h2-connect';
     }
 
-    if (normalizedTarget === 'egern') {
+    if (['egern', 'stash'].includes(normalizedTarget)) {
         return proxy.type === 'http';
     }
 
@@ -1107,7 +1110,7 @@ function lastParse(proxy) {
     }
     // if (['hysteria', 'hysteria2', 'tuic'].includes(proxy.type)) {
     if (proxy.ports) {
-        proxy.ports = String(proxy.ports).replace(/\//g, ',');
+        proxy.ports = String(proxy.ports).replace(/[;/]/g, ',');
     } else {
         delete proxy.ports;
     }

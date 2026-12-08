@@ -101,7 +101,7 @@ function getRandomInt(min, max) {
 }
 
 function getRandomPort(portString) {
-    let portParts = portString.split(/,|\//);
+    let portParts = portString.split(/[,;/]/);
     let randomPart = portParts[Math.floor(Math.random() * portParts.length)];
     if (randomPart.includes('-')) {
         let [min, max] = randomPart.split('-').map(Number);

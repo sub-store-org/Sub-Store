@@ -2495,6 +2495,7 @@ describe('Proxy structured producers', function () {
             uuid: UUID,
             password: 'secret',
             tfo: true,
+            alpn: [],
         };
 
         const internal = produceInternal('Stash', proxy)[0];
@@ -2543,7 +2544,7 @@ describe('Proxy structured producers', function () {
             name: 'Stash Reality Custom Flow',
             network: 'tcp',
             flow: 'xtls-rprx-unknown',
-            servername: 'sni.example.com',
+            sni: 'sni.example.com',
             'reality-opts': {
                 'public-key': 'pubkey',
                 'short-id': '08',
@@ -2554,7 +2555,7 @@ describe('Proxy structured producers', function () {
             name: 'Stash Reality Custom Flow',
             network: 'tcp',
             flow: 'xtls-rprx-unknown',
-            servername: 'sni.example.com',
+            sni: 'sni.example.com',
             'reality-opts': {
                 'public-key': 'pubkey',
                 'short-id': '08',
@@ -2585,7 +2586,7 @@ describe('Proxy structured producers', function () {
         expectSubset(internal[0], {
             type: 'vless',
             name: 'Implicit TCP Reality',
-            servername: 'sni.example.com',
+            sni: 'sni.example.com',
             'reality-opts': {
                 'public-key': 'pubkey',
                 'short-id': '08',
@@ -2609,7 +2610,7 @@ describe('Proxy structured producers', function () {
             type: 'vless',
             name: 'No Flow',
             network: 'tcp',
-            servername: 'sni.example.com',
+            sni: 'sni.example.com',
             'reality-opts': {
                 'public-key': 'pubkey',
                 'short-id': '08',
@@ -2619,7 +2620,7 @@ describe('Proxy structured producers', function () {
             type: 'vless',
             name: 'No Flow',
             network: 'tcp',
-            servername: 'sni.example.com',
+            sni: 'sni.example.com',
             'reality-opts': {
                 'public-key': 'pubkey',
                 'short-id': '08',
@@ -2627,7 +2628,40 @@ describe('Proxy structured producers', function () {
         });
     });
 
-    it('keeps Stash VLESS TCP REALITY and Encryption nodes while filtering non-tcp REALITY', function () {
+    it('keeps Stash VLESS TCP and XHTTP Reality nodes and VLESS Encryption', function () {
+        const xhttpOpts = {
+            host: 'cdn.example.com',
+            path: '/xhttp',
+            mode: 'auto',
+            'reuse-settings': {
+                'max-concurrency': '16-32',
+                'h-max-request-times': '600-900',
+                'h-max-reusable-secs': '1800-3000',
+            },
+        };
+        const xhttpJson = JSON.stringify({
+            type: 'vless',
+            name: 'XHTTP JSON',
+            server: 'vless-xhttp.example.com',
+            port: 443,
+            uuid: UUID,
+            tls: true,
+            servername: 'sni.example.com',
+            encryption: 'none',
+            network: 'xhttp',
+            'xhttp-opts': xhttpOpts,
+            'reality-opts': {
+                'public-key': 'pubkey',
+                'short-id': '08',
+            },
+        });
+        const extra = encodeURIComponent(
+            JSON.stringify({ mode: 'auto', xPaddingBytes: '100-1000' }),
+        );
+        const xhttpUri =
+            `vless://${UUID}@vless-xhttp.example.com:443?type=xhttp&encryption=none&path=%2Ftestxhttp&host=&mode=auto` +
+            `&x_padding_bytes=100-1000&extra=${extra}&security=reality&support-x25519mlkem768=true` +
+            '&pbk=pubkey&fp=chrome&sni=sni.example.com&sid=11&spx=%2Ftest#XHTTP%20URI';
         const proxies = [
             {
                 type: 'vless',
@@ -2675,22 +2709,7 @@ describe('Proxy structured producers', function () {
                     'short-id': '08',
                 },
             },
-            {
-                type: 'vless',
-                name: 'XHTTP',
-                server: 'vless-xhttp.example.com',
-                port: 443,
-                uuid: UUID,
-                tls: true,
-                network: 'xhttp',
-                'xhttp-opts': {
-                    path: '/xhttp',
-                },
-                'reality-opts': {
-                    'public-key': 'pubkey',
-                    'short-id': '08',
-                },
-            },
+            ...ProxyUtils.parse(`${xhttpJson}\n${xhttpUri}`),
             {
                 type: 'vless',
                 name: 'Encrypted VLESS',
@@ -2710,18 +2729,40 @@ describe('Proxy structured producers', function () {
         const internal = produceInternal('Stash', proxies);
         const external = loadProducedYaml('Stash', proxies);
 
-        expect(internal).to.have.length(3);
-        expect(external.proxies).to.have.length(3);
-        expect(internal.map((proxy) => proxy.name)).to.deep.equal([
+        const names = [
             'Supported Reality',
             'Custom Flow',
+            'Reality WS',
+            'XHTTP JSON',
+            'XHTTP URI',
             'Encrypted VLESS',
-        ]);
-        expect(external.proxies.map((proxy) => proxy.name)).to.deep.equal([
-            'Supported Reality',
-            'Custom Flow',
-            'Encrypted VLESS',
-        ]);
+        ];
+        for (const output of [internal, external.proxies]) {
+            expect(output.map((proxy) => proxy.name)).to.deep.equal(names);
+            expectSubset(output[3], {
+                network: 'xhttp',
+                tls: true,
+                sni: 'sni.example.com',
+                'xhttp-opts': xhttpOpts,
+                'reality-opts': { 'public-key': 'pubkey', 'short-id': '08' },
+            });
+            expectSubset(output[4], {
+                network: 'xhttp',
+                tls: true,
+                sni: 'sni.example.com',
+                'client-fingerprint': 'chrome',
+                'xhttp-opts': {
+                    path: '/testxhttp',
+                    mode: 'auto',
+                    'x-padding-bytes': '100-1000',
+                },
+                'reality-opts': {
+                    'public-key': 'pubkey',
+                    'short-id': '11',
+                    'support-x25519mlkem768': true,
+                },
+            });
+        }
         expectSubset(internal[0], {
             type: 'vless',
             name: 'Supported Reality',
@@ -2731,7 +2772,7 @@ describe('Proxy structured producers', function () {
             name: 'Custom Flow',
             flow: 'xtls-rprx-unknown',
         });
-        expectSubset(internal[2], {
+        expectSubset(internal[5], {
             type: 'vless',
             name: 'Encrypted VLESS',
             encryption: 'aes-128-gcm',
@@ -2745,7 +2786,7 @@ describe('Proxy structured producers', function () {
             name: 'Custom Flow',
             flow: 'xtls-rprx-unknown',
         });
-        expectSubset(external.proxies[2], {
+        expectSubset(external.proxies[5], {
             type: 'vless',
             name: 'Encrypted VLESS',
             encryption: 'aes-128-gcm',

@@ -9,6 +9,12 @@ import {
     normalizeWebSocketEarlyDataPath,
 } from '../transport-path';
 import $ from '@/core/app';
+import { isNotBlank } from '@/utils';
+
+const VMESS_NETWORKS = ['tcp', 'ws', 'h2', 'http', 'grpc'];
+const VLESS_REALITY_NETWORKS = [...VMESS_NETWORKS, 'xhttp'];
+const VLESS_ENCRYPTION =
+    /^mlkem768x25519plus\.(?:native|xorpub|random)\.[01]rtt\.\S+$/;
 
 export default function Stash_Producer() {
     const type = 'ALL';
@@ -39,7 +45,7 @@ export default function Stash_Producer() {
                         'masque',
                         'mieru',
                     ].includes(proxy.type) ||
-                    (proxy.type === 'ss' &&
+                    (['ss', 'ssr'].includes(proxy.type) &&
                         ![
                             'aes-128-gcm',
                             'aes-192-gcm',
@@ -51,6 +57,7 @@ export default function Stash_Producer() {
                             'aes-192-ctr',
                             'aes-256-ctr',
                             'rc4-md5',
+                            'chacha20',
                             'chacha20-ietf',
                             'xchacha20',
                             'chacha20-ietf-poly1305',
@@ -66,10 +73,31 @@ export default function Stash_Producer() {
                 ) {
                     return false;
                 } else if (
-                    ['vless'].includes(proxy.type) &&
+                    proxy.type === 'ss' &&
+                    proxy.plugin === 'shadow-tls' &&
+                    isPresent(proxy['plugin-opts'], 'version') &&
+                    ![2, 3].includes(Number(proxy['plugin-opts'].version))
+                ) {
+                    return false;
+                } else if (
+                    proxy.type === 'vmess' &&
+                    proxy.network &&
+                    !VMESS_NETWORKS.includes(proxy.network)
+                ) {
+                    return false;
+                } else if (
+                    proxy.type === 'vless' &&
                     proxy['reality-opts'] &&
                     proxy.network &&
-                    !['tcp'].includes(proxy.network)
+                    !VLESS_REALITY_NETWORKS.includes(proxy.network)
+                ) {
+                    return false;
+                } else if (
+                    proxy.type === 'vless' &&
+                    proxy.network === 'xhttp' &&
+                    proxy.flow === 'xtls-rprx-vision' &&
+                    (typeof proxy.encryption !== 'string' ||
+                        !VLESS_ENCRYPTION.test(proxy.encryption))
                 ) {
                     return false;
                 } else if (
@@ -110,13 +138,10 @@ export default function Stash_Producer() {
                     // https://stash.wiki/proxy-protocols/proxy-types#vmess
                     proxy.cipher = normalizeClashVmessSecurity(proxy.cipher);
                 } else if (proxy.type === 'tuic') {
-                    if (isPresent(proxy, 'alpn')) {
-                        proxy.alpn = Array.isArray(proxy.alpn)
-                            ? proxy.alpn
-                            : [proxy.alpn];
-                    } else {
-                        proxy.alpn = ['h3'];
-                    }
+                    const alpn = (
+                        Array.isArray(proxy.alpn) ? proxy.alpn : [proxy.alpn]
+                    ).filter(isNotBlank);
+                    proxy.alpn = alpn.length ? alpn : ['h3'];
                     if (
                         isPresent(proxy, 'tfo') &&
                         !isPresent(proxy, 'fast-open')
@@ -219,10 +244,22 @@ export default function Stash_Producer() {
                     proxy['pre-shared-key'] = proxy['preshared-key'];
                 } else if (proxy.type === 'snell' && proxy.version < 3) {
                     delete proxy.udp;
+                } else if (
+                    proxy.type === 'ssh' &&
+                    isPresent(proxy, 'username')
+                ) {
+                    proxy.user ??= proxy.username;
+                    delete proxy.username;
                 } else if (proxy.type === 'vless') {
-                    if (isPresent(proxy, 'sni')) {
-                        proxy.servername = proxy.sni;
-                        delete proxy.sni;
+                    const download =
+                        proxy.network === 'xhttp'
+                            ? proxy['xhttp-opts']?.['download-settings']
+                            : undefined;
+                    for (const endpoint of [proxy, download]) {
+                        if (isPresent(endpoint, 'servername')) {
+                            endpoint.sni ??= endpoint.servername;
+                            delete endpoint.servername;
+                        }
                     }
                 }
 
@@ -332,6 +369,24 @@ export default function Stash_Producer() {
                     delete proxy['test-timeout'];
                 }
 
+                if (Object.hasOwn(proxy, 'ecn')) {
+                    const supportsEcn =
+                        ['hysteria', 'hysteria2', 'tuic', 'juicity'].includes(
+                            proxy.type,
+                        ) ||
+                        (proxy.type === 'masque' &&
+                            (!proxy.network || proxy.network === 'h3'));
+                    const enabled = [true, 'true', 'on'].includes(proxy.ecn);
+                    const disabled = [false, 'false', 'off'].includes(
+                        proxy.ecn,
+                    );
+                    if (supportsEcn && (enabled || disabled)) {
+                        proxy.ecn = enabled;
+                    } else {
+                        delete proxy.ecn;
+                    }
+                }
+
                 delete proxy.subName;
                 delete proxy.collectionName;
                 delete proxy.id;
@@ -358,7 +413,7 @@ export default function Stash_Producer() {
                 }
                 return proxy;
             });
-        return produceProxyListOutput(list, type, opts);
+        return produceProxyListOutput(list, type, opts, { preserveEcn: true });
     };
     return { type, produce };
 }
