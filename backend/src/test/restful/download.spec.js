@@ -107,14 +107,14 @@ function createResponse(routePath) {
     };
 }
 
-async function requestDownloadSubscription(query) {
+async function requestDownloadSubscription(query, headers = {}) {
     const handler = getHandler('/download/:name');
     const res = createResponse('/download/:name');
 
     await handler(
         {
             body: {},
-            headers: {},
+            headers,
             method: 'GET',
             params: { name: 'local-vless' },
             path: '/download/local-vless',
@@ -152,14 +152,14 @@ async function downloadCollection(query) {
     return res.sent;
 }
 
-async function requestDownloadCollection(query) {
+async function requestDownloadCollection(query, headers = {}) {
     const handler = getHandler('/download/collection/:name');
     const res = createResponse('/download/collection/:name');
 
     await handler(
         {
             body: {},
-            headers: {},
+            headers,
             method: 'GET',
             params: { name: 'local-col' },
             path: '/download/collection/local-col',
@@ -580,6 +580,43 @@ describe('download routes', function () {
         expect(settingDisabled.headers).to.not.have.property(
             'subscription-userinfo',
         );
+    });
+
+    it('gates Egern XHTTP and HTTPUpgrade on includeUnsupportedProxy', async function () {
+        state[SUBS_KEY][0].content = [
+            VLESS_WS,
+            VLESS_XHTTP,
+            VLESS_HTTP_UPGRADE,
+        ].join('\n');
+        const names = (output) =>
+            output
+                .split('\n')
+                .filter((line) => line.startsWith('  - '))
+                .map((line) => JSON.parse(line.slice(4)).vless.name);
+        const headers = { 'user-agent': 'egern/2.22.0 (iOS 26.1; Build/802)' };
+        const options = { includeUnsupportedProxy: 'true' };
+
+        for (const request of [
+            requestDownloadSubscription,
+            requestDownloadCollection,
+        ]) {
+            const standard = await request({}, headers);
+            expect(names(standard.sent)).to.deep.equal(['VLESS WS']);
+
+            const enabled = await request(options, headers);
+            expect(names(enabled.sent)).to.deep.equal([
+                'VLESS WS',
+                'VLESS XHTTP',
+                'VLESS HTTPUpgrade',
+            ]);
+            expect(enabled.sent).to.include('"xhttp":{"path":"/xhttp"');
+            expect(enabled.sent).to.include(
+                '"http_upgrade_tls":{"path":"/upgrade"',
+            );
+
+            const manual = await request({ target: 'Egern', ...options });
+            expect(manual.sent).to.equal(enabled.sent);
+        }
     });
 
     it('keeps SurgeMac Mihomo external output unmerged by default', async function () {

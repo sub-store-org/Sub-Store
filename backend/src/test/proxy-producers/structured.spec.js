@@ -36,6 +36,8 @@ function captureErrors(fn) {
     }
 }
 
+const EGERN_OPT_IN = { 'include-unsupported-proxy': true };
+
 describe('Proxy structured producers', function () {
     it('filters unsupported Clash proxies by default and normalizes vmess ws early data', function () {
         const proxies = [
@@ -3358,32 +3360,57 @@ describe('Proxy structured producers', function () {
         });
     });
 
-    it('emits Egern Hysteria2 upload bandwidth as bandwidth', function () {
-        const proxy = {
+    it('emits Egern Hysteria2 bandwidth_up and bandwidth_down with units', function () {
+        const cases = [
+            [
+                'Up Only',
+                { up: '50 Mbps' },
+                { bandwidth_up: 50, bandwidth_down: 0 },
+            ],
+            [
+                'Up And Down',
+                { up: '1 Gbps', down: '512 kbps' },
+                { bandwidth_up: 1000, bandwidth_down: '512 kbps' },
+            ],
+            ['Down Only', { down: 100 }, { bandwidth_down: 100 }],
+            [
+                'Units',
+                { up: '100 KBps', down: '1g' },
+                { bandwidth_up: '800 kbps', bandwidth_down: 1000 },
+            ],
+            ['Invalid', { up: 'fast', down: 0 }, {}],
+        ];
+        const proxies = cases.map(([name, bandwidth]) => ({
             type: 'hysteria2',
-            name: 'Egern Hysteria2 Bandwidth',
+            name: `Egern Hysteria2 ${name}`,
             server: 'hy2.example.com',
             port: 443,
             password: 'secret',
-            up: '50 Mbps',
             sni: 'peer.example.com',
-        };
+            ...bandwidth,
+        }));
 
-        const internal = produceInternal('Egern', proxy)[0];
-        const external = loadProducedYaml('Egern', proxy);
+        const { result: internal, warnings } = captureWarns(() =>
+            produceInternal('Egern', proxies, EGERN_OPT_IN),
+        );
+        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
 
-        expectSubset(internal, {
-            hysteria2: {
-                name: 'Egern Hysteria2 Bandwidth',
-                bandwidth: 50,
-            },
-        });
-        expectSubset(external.proxies[0], {
-            hysteria2: {
-                name: 'Egern Hysteria2 Bandwidth',
-                bandwidth: 50,
-            },
-        });
+        expect(warnings.join('\n')).to.include('up fast');
+        for (const output of [internal, external.proxies]) {
+            expect(output).to.have.length(cases.length);
+            output.forEach(({ hysteria2 }, index) => {
+                const [name, , expected] = cases[index];
+                expect(hysteria2.name).to.equal(`Egern Hysteria2 ${name}`);
+                expect(hysteria2).to.not.have.property('bandwidth');
+                for (const key of ['bandwidth_up', 'bandwidth_down']) {
+                    if (Object.hasOwn(expected, key)) {
+                        expect(hysteria2[key], key).to.equal(expected[key]);
+                    } else {
+                        expect(hysteria2, key).to.not.have.property(key);
+                    }
+                }
+            });
+        }
     });
 
     it('emits Egern Snell versions 1 through 5', function () {
@@ -3698,6 +3725,1042 @@ describe('Proxy structured producers', function () {
                     },
                 },
             );
+        }
+    });
+
+    it('emits Egern Snell v6 modes, obfs uri, udp port and v1 aes', function () {
+        const snell = (name, options) => ({
+            type: 'snell',
+            name,
+            server: 'snell.example.com',
+            port: 44046,
+            psk: 'secret-psk-123',
+            ...options,
+        });
+        const obfs = (mode, path) => ({
+            'obfs-opts': { mode, host: 'obfs.example.com', path },
+        });
+        const proxies = [
+            snell('Egern Snell 6', {
+                version: 6,
+                mode: 'Unshaped',
+                reuse: true,
+                udp: true,
+                'udp-port': 8443,
+            }),
+            snell('Egern Snell 6 Default', { version: 6 }),
+            snell('Egern Snell 6 Obfs', { version: 6, ...obfs('http') }),
+            snell('Egern Snell 6 Bad Mode', { version: 6, mode: 'fast' }),
+            snell('Egern Snell 4 TLS', { version: 4, ...obfs('tls') }),
+            snell('Egern Snell 3 TLS', { version: 3, ...obfs('tls') }),
+            snell('Egern Snell 4 HTTP', {
+                version: 4,
+                ...obfs('http', '/obfs'),
+            }),
+            snell('Egern Snell 1 AES', {
+                version: 1,
+                aes: true,
+                mode: 'default',
+                udp: true,
+                'udp-port': 8443,
+            }),
+            snell('Egern Snell 5 Mode', { version: 5, mode: 'unshaped' }),
+        ];
+        const getProxy = (items, name) =>
+            items.find((item) => item.snell?.name === name)?.snell;
+
+        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
+        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
+
+        for (const output of [internal, external.proxies]) {
+            expect(output.map((item) => item.snell.name)).to.deep.equal([
+                'Egern Snell 6',
+                'Egern Snell 6 Default',
+                'Egern Snell 3 TLS',
+                'Egern Snell 4 HTTP',
+                'Egern Snell 1 AES',
+                'Egern Snell 5 Mode',
+            ]);
+            expectSubset(getProxy(output, 'Egern Snell 6'), {
+                version: 6,
+                mode: 'unshaped',
+                reuse: true,
+                udp_relay: true,
+                udp_port: 8443,
+            });
+            expect(getProxy(output, 'Egern Snell 6').obfs).to.equal(undefined);
+            expect(
+                getProxy(output, 'Egern Snell 6 Default'),
+            ).to.not.have.property('mode');
+            expectSubset(getProxy(output, 'Egern Snell 3 TLS'), {
+                obfs: 'tls',
+                obfs_host: 'obfs.example.com',
+            });
+            expectSubset(getProxy(output, 'Egern Snell 4 HTTP'), {
+                obfs: 'http',
+                obfs_host: 'obfs.example.com',
+                obfs_uri: '/obfs',
+            });
+            const v1 = getProxy(output, 'Egern Snell 1 AES');
+            expect(v1).to.have.property('aes', true);
+            for (const key of ['mode', 'udp_relay', 'udp_port']) {
+                expect(v1).to.not.have.property(key);
+            }
+            expect(getProxy(output, 'Egern Snell 5 Mode')).to.not.have.property(
+                'mode',
+            );
+        }
+    });
+
+    it('emits Egern HTTPUpgrade transports for VMess, VLESS and Trojan', function () {
+        const proxies = [
+            {
+                type: 'vmess',
+                name: 'Egern VMess HTTPUpgrade',
+                server: 'vmess.example.com',
+                port: 80,
+                uuid: UUID,
+                cipher: 'auto',
+                network: 'ws',
+                'ws-opts': {
+                    path: '/hu',
+                    headers: { Host: 'cdn.example.com' },
+                    'v2ray-http-upgrade': true,
+                    'v2ray-http-upgrade-fast-open': true,
+                },
+            },
+            {
+                type: 'vless',
+                name: 'Egern VLESS HTTPUpgrade TLS',
+                server: 'vless.example.com',
+                port: 443,
+                uuid: UUID,
+                tls: true,
+                sni: 'sni.example.com',
+                'skip-cert-verify': true,
+                'tls-fingerprint': 'SHA256:UPGRADE',
+                network: 'ws',
+                'ws-opts': {
+                    path: '/hu',
+                    headers: {
+                        Host: 'cdn.example.com',
+                        Authorization: 'Bearer token',
+                    },
+                    'v2ray-http-upgrade': true,
+                },
+            },
+            {
+                type: 'vless',
+                name: 'Egern VLESS 3x-ui HTTPUpgrade',
+                server: 'vless.example.com',
+                port: 80,
+                uuid: UUID,
+                network: 'httpupgrade',
+                'http-upgrade-opts': { path: '/up' },
+            },
+            {
+                type: 'trojan',
+                name: 'Egern Trojan HTTPUpgrade',
+                server: 'trojan.example.com',
+                port: 443,
+                password: 'secret',
+                sni: 'trojan-sni.example.com',
+                network: 'ws',
+                'ws-opts': {
+                    headers: { Host: 'cdn.example.com' },
+                    'v2ray-http-upgrade': true,
+                },
+            },
+            {
+                type: 'vless',
+                name: 'Egern VLESS HTTPUpgrade REALITY',
+                server: 'vless.example.com',
+                port: 443,
+                uuid: UUID,
+                tls: true,
+                network: 'ws',
+                'ws-opts': { 'v2ray-http-upgrade': true },
+                'reality-opts': { 'public-key': 'pub' },
+            },
+        ];
+        const getProxy = (items, type, name) =>
+            items.find((item) => item[type]?.name === name)?.[type];
+
+        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
+        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
+
+        for (const output of [internal, external.proxies]) {
+            expect(output).to.have.length(4);
+            const vmess = getProxy(output, 'vmess', 'Egern VMess HTTPUpgrade');
+            expectSubset(vmess.transport, {
+                http_upgrade: {
+                    path: '/hu',
+                    headers: { Host: 'cdn.example.com' },
+                },
+            });
+            expect(vmess.transport.http_upgrade).to.not.have.property(
+                'fast_open',
+            );
+            expectSubset(
+                getProxy(output, 'vless', 'Egern VLESS HTTPUpgrade TLS'),
+                {
+                    transport: {
+                        http_upgrade_tls: {
+                            path: '/hu',
+                            headers: {
+                                Host: 'cdn.example.com',
+                                Authorization: 'Bearer token',
+                            },
+                            sni: 'sni.example.com',
+                            skip_tls_verify: true,
+                            fingerprint_sha256: 'SHA256:UPGRADE',
+                        },
+                    },
+                },
+            );
+            expectSubset(
+                getProxy(output, 'vless', 'Egern VLESS 3x-ui HTTPUpgrade'),
+                { transport: { http_upgrade: { path: '/up' } } },
+            );
+            const trojan = getProxy(
+                output,
+                'trojan',
+                'Egern Trojan HTTPUpgrade',
+            );
+            expect(trojan.http_upgrade).to.deep.equal({
+                path: '/',
+                headers: { Host: 'cdn.example.com' },
+            });
+            expect(trojan.websocket).to.equal(undefined);
+        }
+    });
+
+    it('emits Egern XHTTP transports for VLESS and VMess', function () {
+        const base = {
+            server: 'xhttp.example.com',
+            port: 443,
+            uuid: UUID,
+            network: 'xhttp',
+        };
+        const proxies = [
+            {
+                ...base,
+                type: 'vless',
+                name: 'Egern XHTTP TLS',
+                tls: true,
+                sni: 'sni.example.com',
+                alpn: ['h2'],
+                'skip-cert-verify': true,
+                'tls-fingerprint': 'SHA256:XHTTP',
+                'xhttp-opts': {
+                    path: '/xhttp',
+                    host: 'cdn.example.com',
+                    mode: 'stream-up',
+                    headers: { 'X-Test': '1' },
+                    'no-grpc-header': true,
+                    'x-padding-bytes': '100-1000',
+                    'x-padding-obfs-mode': true,
+                    'x-padding-method': 'tokenish',
+                    'sc-max-each-post-bytes': 1000000,
+                    'sc-min-posts-interval-ms': '-1',
+                    'session-table': 'Base62',
+                    'session-length': '16-32',
+                    'max-receive-buffer-per-stream': 4194304,
+                    'reuse-settings': {
+                        'max-connections': '4-8',
+                        'h-keep-alive-period': '30',
+                    },
+                },
+            },
+            {
+                ...base,
+                type: 'vless',
+                name: 'Egern XHTTP REALITY',
+                tls: true,
+                sni: 'reality.example.com',
+                alpn: ['h3'],
+                'tls-fingerprint': 'SHA256:XHTTP',
+                'reality-opts': { 'public-key': 'pub', 'short-id': '01' },
+                'xhttp-opts': { path: '/r' },
+            },
+            {
+                ...base,
+                type: 'vless',
+                name: 'Egern XHTTP Plain',
+                port: 80,
+                'xhttp-opts': { path: '/p', mode: 'packet-up' },
+            },
+            {
+                ...base,
+                type: 'vless',
+                name: 'Egern XHTTP H3',
+                tls: true,
+                alpn: ['h3'],
+            },
+            {
+                ...base,
+                type: 'vmess',
+                name: 'Egern VMess XHTTP',
+                cipher: 'auto',
+                tls: true,
+                'xhttp-opts': { path: '/vm' },
+            },
+            {
+                ...base,
+                type: 'vless',
+                name: 'Egern XHTTP Plain stream-one',
+                port: 80,
+                'xhttp-opts': { mode: 'stream-one' },
+            },
+            {
+                ...base,
+                type: 'vless',
+                name: 'Egern XHTTP Plain HTTP/1.1 stream-up',
+                port: 80,
+                alpn: ['http/1.1'],
+                'xhttp-opts': { mode: 'stream-up' },
+            },
+            {
+                ...base,
+                type: 'vless',
+                name: 'Egern XHTTP Unknown Mode',
+                tls: true,
+                'xhttp-opts': { mode: 'fast' },
+            },
+        ];
+        const getXhttp = (items, type, name) =>
+            items.find((item) => item[type]?.name === name)?.[type]?.transport
+                ?.xhttp;
+
+        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
+        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
+
+        for (const output of [internal, external.proxies]) {
+            // 写明 HTTP/1.1 的 stream-up 与未知 mode 丢弃
+            expect(output).to.have.length(6);
+            // 明文没指定 HTTP 版本的 stream-one 走 h2c，与 mihomo 相同
+            expect(
+                getXhttp(output, 'vless', 'Egern XHTTP Plain stream-one'),
+            ).to.deep.equal({
+                mode: 'stream-one',
+                tls: false,
+                alpn: 'h2',
+            });
+            const tls = getXhttp(output, 'vless', 'Egern XHTTP TLS');
+            expectSubset(tls, {
+                path: '/xhttp',
+                host: 'cdn.example.com',
+                mode: 'stream-up',
+                headers: { 'X-Test': '1' },
+                tls: true,
+                sni: 'sni.example.com',
+                alpn: 'h2',
+                skip_tls_verify: true,
+                fingerprint_sha256: 'SHA256:XHTTP',
+            });
+            expect(tls.extra).to.deep.equal({
+                x_padding_bytes: '100-1000',
+                x_padding_obfs_mode: true,
+                x_padding_method: 'tokenish',
+                no_grpc_header: true,
+                session_table: 'Base62',
+                session_length: '16-32',
+                sc_max_each_post_bytes: 1000000,
+                sc_min_posts_interval_ms: '-1',
+                xmux: { max_connections: '4-8', h_keep_alive_period: 30 },
+            });
+
+            const reality = getXhttp(output, 'vless', 'Egern XHTTP REALITY');
+            expectSubset(reality, {
+                path: '/r',
+                tls: true,
+                sni: 'reality.example.com',
+                reality: { public_key: 'pub', short_id: '01' },
+            });
+            // REALITY 下总是 HTTP/2，h3 不输出；证书指纹也不用
+            expect(reality).to.not.have.property('alpn');
+            expect(reality).to.not.have.property('fingerprint_sha256');
+
+            const plain = getXhttp(output, 'vless', 'Egern XHTTP Plain');
+            expect(plain).to.deep.equal({
+                path: '/p',
+                mode: 'packet-up',
+                tls: false,
+            });
+            expectSubset(getXhttp(output, 'vless', 'Egern XHTTP H3'), {
+                tls: true,
+                sni: 'xhttp.example.com',
+                alpn: 'h3',
+            });
+            expectSubset(getXhttp(output, 'vmess', 'Egern VMess XHTTP'), {
+                path: '/vm',
+                tls: true,
+            });
+        }
+    });
+
+    it('fills in Egern XHTTP download settings from mihomo and Xray sources', function () {
+        const [clash] = ProxyUtils.parse(`proxies:
+  - name: XHTTP mihomo
+    type: vless
+    server: upload.example.com
+    port: 443
+    uuid: ${UUID}
+    network: xhttp
+    tls: true
+    servername: upload-sni.example.com
+    alpn: [h2]
+    skip-cert-verify: true
+    xhttp-opts:
+      path: /xhttp
+      host: cdn.example.com
+      mode: stream-up
+      x-padding-bytes: 100-1000
+      reuse-settings: {max-connections: 2}
+      download-settings:
+        server: download.example.com
+        path: /down
+        reuse-settings: {max-concurrency: 4}
+`);
+        const extra = encodeURIComponent(
+            JSON.stringify({
+                xPaddingBytes: '200-400',
+                downloadSettings: {
+                    address: 'download.example.com',
+                    port: 8443,
+                    network: 'xhttp',
+                    security: 'tls',
+                    tlsSettings: {
+                        serverName: 'download-sni.example.com',
+                        alpn: ['http/1.1'],
+                    },
+                    xhttpSettings: {
+                        path: '/down',
+                        host: 'dl.example.com',
+                        extra: {
+                            xPaddingBytes: '10-20',
+                            xmux: { maxConnections: 1 },
+                        },
+                    },
+                },
+            }),
+        );
+        const [uri] = ProxyUtils.parse(
+            `vless://${UUID}@upload.example.com:443?type=xhttp&mode=stream-up&security=reality&pbk=upload-pubkey&sid=ab&sni=upload-sni.example.com&path=%2Fxhttp&extra=${extra}#XHTTP%20Xray`,
+        );
+        const node = (name, xhttpOpts, options = {}) => ({
+            type: 'vless',
+            name,
+            server: 'upload.example.com',
+            port: 443,
+            uuid: UUID,
+            network: 'xhttp',
+            tls: true,
+            'reality-opts': { 'public-key': 'upload-pubkey' },
+            'xhttp-opts': { mode: 'stream-up', ...xhttpOpts },
+            ...options,
+        });
+        const proxies = [
+            clash,
+            uri,
+            // mihomo 用空 public-key 取消继承上行 REALITY，TLS 仍沿用上行
+            node(
+                'XHTTP mihomo REALITY Cancelled',
+                {
+                    'download-settings': {
+                        server: 'download.example.com',
+                        'reality-opts': { 'public-key': '' },
+                    },
+                },
+                { _mihomo_xhttp_download: true },
+            ),
+            // Xboard 留空的下行模板：下行沿用上行线路
+            node('XHTTP Empty Download Address', {
+                'download-settings': { port: 443 },
+            }),
+            // Xray 写法的下行没有端口，无法连接
+            node('XHTTP Download Without Port', {
+                'download-settings': { server: 'download.example.com' },
+            }),
+        ];
+        const getXhttp = (items, name) =>
+            items.find((item) => item.vless?.name === name)?.vless?.transport
+                ?.xhttp;
+
+        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
+        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
+
+        for (const output of [internal, external.proxies]) {
+            expect(output.map((item) => item.vless.name)).to.deep.equal([
+                'XHTTP mihomo',
+                'XHTTP Xray',
+                'XHTTP mihomo REALITY Cancelled',
+                'XHTTP Empty Download Address',
+            ]);
+
+            const mihomo = getXhttp(output, 'XHTTP mihomo');
+            expectSubset(mihomo.extra, {
+                x_padding_bytes: '100-1000',
+                xmux: { max_connections: 2 },
+            });
+            // 未设置的项沿用节点本身，XMUX 由下行自己的替换
+            expect(mihomo.extra.download_settings).to.deep.equal({
+                address: 'download.example.com',
+                port: 443,
+                path: '/down',
+                host: 'cdn.example.com',
+                tls: true,
+                sni: 'upload-sni.example.com',
+                alpn: 'h2',
+                skip_tls_verify: true,
+                extra: {
+                    x_padding_bytes: '100-1000',
+                    xmux: { max_concurrency: 4 },
+                },
+            });
+
+            const xray = getXhttp(output, 'XHTTP Xray');
+            expectSubset(xray, {
+                path: '/xhttp',
+                mode: 'stream-up',
+                reality: { public_key: 'upload-pubkey', short_id: 'ab' },
+                extra: { x_padding_bytes: '200-400' },
+            });
+            // 各项自成一体，不继承上行的 REALITY 与填充
+            expect(xray.extra.download_settings).to.deep.equal({
+                address: 'download.example.com',
+                port: 8443,
+                path: '/down',
+                host: 'dl.example.com',
+                tls: true,
+                sni: 'download-sni.example.com',
+                alpn: 'http/1.1',
+                extra: {
+                    x_padding_bytes: '10-20',
+                    // 分享链接的 XMUX 解析成字符串区间，Egern 同样接受
+                    xmux: { max_connections: '1' },
+                },
+            });
+
+            const cancelled = getXhttp(output, 'XHTTP mihomo REALITY Cancelled')
+                .extra.download_settings;
+            expectSubset(cancelled, {
+                address: 'download.example.com',
+                port: 443,
+                tls: true,
+            });
+            expect(cancelled).to.not.have.property('reality');
+
+            expect(
+                getXhttp(output, 'XHTTP Empty Download Address'),
+            ).to.not.have.property('extra');
+        }
+    });
+
+    it('emits Egern VLESS encryption and Vision over any transport with it', function () {
+        const key = 'ptjHQxBQxTJ9MWr2cd5qWIflBSACHOevTauCQwa_71U';
+        const vless = (name, options) => ({
+            type: 'vless',
+            name,
+            server: 'vless.example.com',
+            port: 443,
+            uuid: UUID,
+            ...options,
+        });
+        const proxies = [
+            vless('Egern VLESS Encryption WS', {
+                encryption: `mlkem768x25519plus.native.0rtt.100-111-1111.75-0-111.${key}`,
+                flow: 'xtls-rprx-vision',
+                network: 'ws',
+                'ws-opts': { path: '/ws' },
+            }),
+            vless('Egern VLESS Encryption TCP', {
+                encryption: `mlkem768x25519plus.xorpub.1rtt.${key}`,
+                flow: 'xtls-rprx-vision-udp443',
+            }),
+            vless('Egern VLESS Vision TLS', {
+                encryption: 'none',
+                flow: 'xtls-rprx-vision-udp443',
+                tls: true,
+                sni: 'sni.example.com',
+            }),
+            vless('Egern VLESS Bad Encryption', {
+                encryption: 'aes-128-gcm',
+            }),
+        ];
+        const getProxy = (items, name) =>
+            items.find((item) => item.vless?.name === name)?.vless;
+
+        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
+        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
+
+        for (const output of [internal, external.proxies]) {
+            expect(output).to.have.length(3);
+            expectSubset(getProxy(output, 'Egern VLESS Encryption WS'), {
+                encryption: `mlkem768x25519plus.native.0rtt.100-111-1111.75-0-111.${key}`,
+                flow: 'xtls-rprx-vision',
+                transport: { ws: { path: '/ws' } },
+            });
+            expectSubset(getProxy(output, 'Egern VLESS Encryption TCP'), {
+                encryption: `mlkem768x25519plus.xorpub.1rtt.${key}`,
+                flow: 'xtls-rprx-vision-udp443',
+            });
+            const vision = getProxy(output, 'Egern VLESS Vision TLS');
+            expectSubset(vision, {
+                flow: 'xtls-rprx-vision-udp443',
+                transport: { tls: { sni: 'sni.example.com' } },
+            });
+            expect(vision).to.not.have.property('encryption');
+        }
+    });
+
+    it('emits Egern 2.22.0 additions only with include-unsupported-proxy', function () {
+        const key = 'ptjHQxBQxTJ9MWr2cd5qWIflBSACHOevTauCQwa_71U';
+        const proxies = [
+            {
+                type: 'vless',
+                name: 'XHTTP',
+                server: 'vless.example.com',
+                port: 443,
+                uuid: UUID,
+                tls: true,
+                network: 'xhttp',
+                'xhttp-opts': { path: '/xhttp' },
+            },
+            {
+                type: 'vmess',
+                name: 'HTTPUpgrade',
+                server: 'vmess.example.com',
+                port: 80,
+                uuid: UUID,
+                cipher: 'auto',
+                network: 'ws',
+                'ws-opts': { path: '/hu', 'v2ray-http-upgrade': true },
+            },
+            {
+                type: 'trojan',
+                name: 'Trojan HTTPUpgrade',
+                server: 'trojan.example.com',
+                port: 443,
+                password: 'secret',
+                network: 'ws',
+                'ws-opts': { path: '/hu', 'v2ray-http-upgrade': true },
+            },
+            {
+                type: 'vless',
+                name: 'Encryption',
+                server: 'vless.example.com',
+                port: 443,
+                uuid: UUID,
+                encryption: `mlkem768x25519plus.native.0rtt.${key}`,
+            },
+            {
+                type: 'vless',
+                name: 'Vision udp443',
+                server: 'vless.example.com',
+                port: 443,
+                uuid: UUID,
+                tls: true,
+                flow: 'xtls-rprx-vision-udp443',
+            },
+            {
+                type: 'snell',
+                name: 'Snell v6',
+                server: 'snell.example.com',
+                port: 44046,
+                psk: 'secret-psk-123',
+                version: 6,
+            },
+            {
+                type: 'snell',
+                name: 'Snell v4',
+                server: 'snell.example.com',
+                port: 44046,
+                psk: 'secret',
+                version: 4,
+                udp: true,
+                'udp-port': 8443,
+                'obfs-opts': {
+                    mode: 'http',
+                    host: 'obfs.example.com',
+                    path: '/obfs',
+                },
+            },
+            {
+                type: 'hysteria2',
+                name: 'Hysteria2',
+                server: 'hy2.example.com',
+                port: 443,
+                password: 'secret',
+                up: '30 Mbps',
+                down: '100 Mbps',
+            },
+            {
+                type: 'vless',
+                name: 'WS',
+                server: 'vless.example.com',
+                port: 443,
+                uuid: UUID,
+                tls: true,
+                network: 'ws',
+                'ws-opts': { path: '/ws' },
+            },
+        ];
+        const nodes = (output) => output.map((item) => Object.values(item)[0]);
+        const getProxy = (output, name) =>
+            nodes(output).find((proxy) => proxy.name === name);
+        const produce = (opts) => [
+            produceInternal('Egern', proxies, opts),
+            loadProducedYaml('Egern', proxies, opts).proxies,
+        ];
+
+        for (const output of produce({})) {
+            expect(nodes(output).map((proxy) => proxy.name)).to.deep.equal([
+                'Snell v4',
+                'Hysteria2',
+                'WS',
+            ]);
+            const snell = getProxy(output, 'Snell v4');
+            expect(snell).to.not.have.property('obfs_uri');
+            expect(snell).to.not.have.property('udp_port');
+            const hysteria2 = getProxy(output, 'Hysteria2');
+            expect(hysteria2).to.have.property('bandwidth', 30);
+            expect(hysteria2).to.not.have.property('bandwidth_up');
+            expect(hysteria2).to.not.have.property('bandwidth_down');
+        }
+
+        for (const output of produce(EGERN_OPT_IN)) {
+            expect(nodes(output).map((proxy) => proxy.name)).to.deep.equal(
+                proxies.map((proxy) => proxy.name),
+            );
+            expectSubset(getProxy(output, 'Snell v4'), {
+                obfs_uri: '/obfs',
+                udp_port: 8443,
+            });
+            const hysteria2 = getProxy(output, 'Hysteria2');
+            expectSubset(hysteria2, {
+                bandwidth_up: 30,
+                bandwidth_down: 100,
+            });
+            expect(hysteria2).to.not.have.property('bandwidth');
+        }
+    });
+
+    it('keeps certificate pins, REALITY cancellation and SNI right on Egern XHTTP downloads', function () {
+        const key = 'ptjHQxBQxTJ9MWr2cd5qWIflBSACHOevTauCQwa_71U';
+        const pin = 'a'.repeat(64);
+        const ownPin = 'b'.repeat(64);
+        const node = (name, options) => `  - name: ${name}
+    type: vless
+    server: upload.example.com
+    port: 443
+    uuid: ${UUID}
+    network: xhttp
+    tls: true
+${options}`;
+        const proxies = ProxyUtils.parse(`proxies:
+${node(
+    'Pinned',
+    `    skip-cert-verify: true
+    fingerprint: ${pin}
+    xhttp-opts:
+      mode: stream-up
+      download-settings:
+        path: /down`,
+)}
+${node(
+    'Own Pin',
+    `    fingerprint: ${pin}
+    xhttp-opts:
+      mode: stream-up
+      download-settings:
+        server: download.example.com
+        fingerprint: ${ownPin}`,
+)}
+${node(
+    'No SNI',
+    `    xhttp-opts:
+      mode: stream-up
+      download-settings:
+        server: download.example.com`,
+)}
+${node(
+    'Explicit SNI',
+    `    servername: upload.example.com
+    xhttp-opts:
+      mode: stream-up
+      download-settings:
+        server: 192.0.2.10`,
+)}
+${node(
+    'REALITY Cancelled',
+    `    servername: www.example.com
+    reality-opts: {public-key: ${key}, short-id: ab}
+    xhttp-opts:
+      mode: stream-up
+      download-settings:
+        server: download.example.com
+        servername: download.example.com
+        reality-opts: {public-key: '', short-id: ab}`,
+)}
+`);
+        const getProxy = (output, name) =>
+            output
+                .map((item) => Object.values(item)[0])
+                .find((proxy) => proxy.name === name);
+        const download = (output, name) =>
+            getProxy(output, name).transport.xhttp.extra.download_settings;
+
+        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
+        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
+
+        for (const output of [internal, external.proxies]) {
+            expect(output).to.have.length(5);
+            // 下行没写指纹时沿用上行的，跳过 CA 校验也仍校验指纹
+            expect(download(output, 'Pinned')).to.deep.equal({
+                address: 'upload.example.com',
+                port: 443,
+                path: '/down',
+                tls: true,
+                skip_tls_verify: true,
+                fingerprint_sha256: pin,
+            });
+            expect(download(output, 'Own Pin').fingerprint_sha256).to.equal(
+                ownPin,
+            );
+            // 解析时自动补出的 sni 不继承，下行用自己的地址
+            expect(download(output, 'No SNI')).to.deep.equal({
+                address: 'download.example.com',
+                port: 443,
+                tls: true,
+            });
+            // 写明的 servername 照常继承
+            expect(download(output, 'Explicit SNI').sni).to.equal(
+                'upload.example.com',
+            );
+            // 空 public-key 取消下行的 REALITY，short-id 随之作废
+            const cancelled = download(output, 'REALITY Cancelled');
+            expect(cancelled).to.deep.equal({
+                address: 'download.example.com',
+                port: 443,
+                tls: true,
+                sni: 'download.example.com',
+            });
+        }
+    });
+
+    it('inherits the node on Clash VMess XHTTP downloads as on VLESS', function () {
+        const proxies = ProxyUtils.parse(`proxies:
+  - name: VMess Split
+    type: vmess
+    server: upload.example.com
+    port: 443
+    uuid: ${UUID}
+    alterId: 0
+    cipher: auto
+    tls: true
+    servername: upload-sni.example.com
+    network: xhttp
+    xhttp-opts:
+      path: /x
+      mode: stream-up
+      download-settings:
+        server: download.example.com
+        port: 8443
+`);
+        for (const output of [
+            produceInternal('Egern', proxies, EGERN_OPT_IN),
+            loadProducedYaml('Egern', proxies, EGERN_OPT_IN).proxies,
+        ]) {
+            // 与 Egern 自己导入 Clash 时相同：下行没写的 TLS、SNI、path 沿用节点本身的
+            expect(
+                output[0].vmess.transport.xhttp.extra.download_settings,
+            ).to.deep.equal({
+                address: 'download.example.com',
+                port: 8443,
+                path: '/x',
+                tls: true,
+                sni: 'upload-sni.example.com',
+            });
+        }
+    });
+
+    it('drops Egern XHTTP nodes whose REALITY has no public key', function () {
+        const key = 'ptjHQxBQxTJ9MWr2cd5qWIflBSACHOevTauCQwa_71U';
+        const extra = encodeURIComponent(
+            JSON.stringify({
+                downloadSettings: {
+                    address: 'download.example.com',
+                    port: 443,
+                    network: 'xhttp',
+                    security: 'reality',
+                    realitySettings: { shortId: '08' },
+                },
+            }),
+        );
+        const proxies = [
+            ...ProxyUtils.parse(`proxies:
+  - name: VMess Download Short ID Only
+    type: vmess
+    server: upload.example.com
+    port: 443
+    uuid: ${UUID}
+    alterId: 0
+    cipher: auto
+    tls: true
+    servername: www.example.com
+    reality-opts: {public-key: ${key}}
+    network: xhttp
+    xhttp-opts:
+      mode: stream-up
+      download-settings:
+        server: download.example.com
+        reality-opts: {short-id: ab}
+  - name: Healthy
+    type: ss
+    server: ss.example.com
+    port: 8388
+    cipher: aes-128-gcm
+    password: secret
+`),
+            ...ProxyUtils.parse(
+                `vmess://${UUID}@upload.example.com:443?type=xhttp&security=tls&sni=upload.example.com&mode=stream-up&encryption=auto&extra=${extra}#VMess%20Xray%20Download%20Without%20Key`,
+            ),
+        ];
+        expect(proxies).to.have.length(3);
+
+        // 当成普通 TLS 输出会被 REALITY 服务端转给伪装站点，与 Egern 自己导入时一样丢弃
+        for (const output of [
+            produceInternal('Egern', proxies, EGERN_OPT_IN),
+            loadProducedYaml('Egern', proxies, EGERN_OPT_IN).proxies,
+        ]) {
+            expect(
+                output.map((item) => Object.values(item)[0].name),
+            ).to.deep.equal(['Healthy']);
+        }
+    });
+
+    it('carries Surge Snell v6 options to Egern', function () {
+        const [snell] = ProxyUtils.parse(
+            'Snell v6 = snell, snell.example.com, 44046, psk=secret-psk-12345, version=6, mode=unshaped, udp-port=8443, udp-relay=true',
+        );
+        for (const output of [
+            produceInternal('Egern', snell, EGERN_OPT_IN),
+            loadProducedYaml('Egern', snell, EGERN_OPT_IN).proxies,
+        ]) {
+            expectSubset(output[0], {
+                snell: {
+                    version: 6,
+                    mode: 'unshaped',
+                    udp_relay: true,
+                    udp_port: 8443,
+                },
+            });
+        }
+    });
+
+    it('reads the scMinPostsIntervalMs Sub-Store parks for Egern', function () {
+        const link = (name, extra) =>
+            `vless://${UUID}@x.example.com:443?type=xhttp&security=tls&sni=x.example.com&path=%2Fx&extra=${encodeURIComponent(
+                JSON.stringify(extra),
+            )}#${encodeURIComponent(name)}`;
+        const proxies = ProxyUtils.parse(
+            [
+                link('Interval Minus One', { scMinPostsIntervalMs: -1 }),
+                link('Interval Range', { scMinPostsIntervalMs: '10-50' }),
+            ].join('\n'),
+        );
+
+        // Xray 的 scMinPostsIntervalMs 可以从 0 或负数起（-1 即不限速）。Sub-Store 的解析器把
+        // 这样的值留在 _extra_unsupported 里，与 Egern 自己导入时一样照用
+        for (const output of [
+            produceInternal('Egern', proxies, EGERN_OPT_IN),
+            loadProducedYaml('Egern', proxies, EGERN_OPT_IN).proxies,
+        ]) {
+            const xhttp = Object.fromEntries(
+                output.map(({ vless }) => [vless.name, vless.transport.xhttp]),
+            );
+            expect(xhttp['Interval Minus One'].extra).to.deep.equal({
+                sc_min_posts_interval_ms: -1,
+            });
+            expect(xhttp['Interval Range'].extra).to.deep.equal({
+                sc_min_posts_interval_ms: '10-50',
+            });
+        }
+    });
+
+    it('speaks h2c on Clash plaintext XHTTP nodes as mihomo does', function () {
+        const proxies = [
+            ...ProxyUtils.parse(`proxies:
+  - name: Plain Auto
+    type: vless
+    server: plain.example.com
+    port: 80
+    uuid: ${UUID}
+    network: xhttp
+    tls: false
+    xhttp-opts: {path: /x, mode: auto}
+  - name: Plain Split
+    type: vmess
+    server: plain.example.com
+    port: 80
+    uuid: ${UUID}
+    alterId: 0
+    cipher: auto
+    network: xhttp
+    alpn: [h2, http/1.1]
+    xhttp-opts:
+      path: /x
+      mode: packet-up
+      download-settings: {server: download.example.com, port: 8080}
+  - name: Plain HTTP/1.1
+    type: vless
+    server: plain.example.com
+    port: 80
+    uuid: ${UUID}
+    network: xhttp
+    alpn: [http/1.1]
+    xhttp-opts: {path: /x, mode: packet-up}
+  - name: TLS
+    type: vless
+    server: tls.example.com
+    port: 443
+    uuid: ${UUID}
+    network: xhttp
+    tls: true
+    xhttp-opts: {path: /x, mode: auto}
+`),
+            ...ProxyUtils.parse(
+                `vless://${UUID}@plain.example.com:80?type=xhttp&security=none&path=%2Fx&mode=auto#Plain%20Link`,
+            ),
+        ];
+        const getXhttp = (output, name) =>
+            Object.values(
+                output.find((item) => Object.values(item)[0].name === name),
+            )[0].transport.xhttp;
+
+        for (const output of [
+            produceInternal('Egern', proxies, EGERN_OPT_IN),
+            loadProducedYaml('Egern', proxies, EGERN_OPT_IN).proxies,
+        ]) {
+            // mihomo 与 Egern 自己导入 Clash 时，明文只有 alpn 恰为 http/1.1 才走 HTTP/1.1，
+            // 其余走 h2c，下行也是
+            expect(getXhttp(output, 'Plain Auto').alpn).to.equal('h2');
+            const split = getXhttp(output, 'Plain Split');
+            expect(split.alpn).to.equal('h2');
+            expect(split.extra.download_settings).to.deep.equal({
+                address: 'download.example.com',
+                port: 8080,
+                path: '/x',
+                tls: false,
+                alpn: 'h2',
+            });
+            expect(getXhttp(output, 'Plain HTTP/1.1').alpn).to.equal(
+                'http/1.1',
+            );
+            // TLS 下 HTTP/2 本是缺省；分享链接按 Xray，明文缺省 HTTP/1.1
+            expect(getXhttp(output, 'TLS')).to.not.have.property('alpn');
+            expect(getXhttp(output, 'Plain Link')).to.not.have.property('alpn');
         }
     });
 

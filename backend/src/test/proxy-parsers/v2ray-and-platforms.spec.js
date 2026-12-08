@@ -3881,6 +3881,18 @@ describe('Platform raw-format parser coverage', function () {
                 },
             },
             {
+                title: 'parses snell udp-port',
+                input: 'Surge Snell v6 UDP = snell,surge-snell.example.com,443,psk=secret,version=6,mode=unshaped,udp-port=8443,udp-relay=true',
+                expected: {
+                    type: 'snell',
+                    name: 'Surge Snell v6 UDP',
+                    version: 6,
+                    mode: 'unshaped',
+                    'udp-port': 8443,
+                    udp: true,
+                },
+            },
+            {
                 title: 'parses snell shadow-tls alpn into plugin opts',
                 input: 'Surge Snell ShadowTLS ALPN = snell,surge-snell-alpn.example.com,443,psk=secret,version=5,alpn="h2,http/1.1",shadow-tls-password=shadow-pass,shadow-tls-sni=mask.example.com,shadow-tls-version=3',
                 expected: {
