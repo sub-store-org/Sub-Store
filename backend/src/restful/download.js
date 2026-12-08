@@ -300,6 +300,8 @@ async function downloadSubscription(req, res) {
                 produceType,
                 produceOpts: {
                     'include-unsupported-proxy': includeUnsupportedProxy,
+                    // 按客户端版本决定输出哪些协议（如 Egern）
+                    'client-user-agent': reqUA,
                     useMihomoExternal,
                     merge: mihomoMerge,
                     mergeName: mihomoMergeName,
@@ -639,6 +641,8 @@ async function downloadCollection(req, res) {
                 produceType,
                 produceOpts: {
                     'include-unsupported-proxy': includeUnsupportedProxy,
+                    // 按客户端版本决定输出哪些协议（如 Egern）
+                    'client-user-agent': reqUA,
                     useMihomoExternal,
                     merge: mihomoMerge,
                     mergeName: mihomoMergeName,

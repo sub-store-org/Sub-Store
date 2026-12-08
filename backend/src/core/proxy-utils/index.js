@@ -1099,6 +1099,11 @@ function lastParse(proxy) {
         if (!proxy.sni && !isIP(proxy.server)) {
             proxy.sni = proxy.server;
         }
+        // mihomo 写法的 XHTTP 下行 (download-settings) 只继承节点上写明的 servername,
+        // 记下这里自动补的 sni, 输出下行时不把它当成写明的
+        if (proxy.sni && proxy._mihomo_xhttp_download === true) {
+            proxy._auto_sni = proxy.sni;
+        }
     }
     // if (['hysteria', 'hysteria2', 'tuic'].includes(proxy.type)) {
     if (proxy.ports) {

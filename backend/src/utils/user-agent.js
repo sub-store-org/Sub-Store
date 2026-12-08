@@ -56,3 +56,32 @@ export function getPlatformFromHeaders(headers) {
     const { UA, ua, accept } = getUserAgentFromHeaders(headers);
     return getPlatformFromUserAgent({ ua, UA, accept });
 }
+
+// Egern 的 User-Agent：egern/2.22.0 (iOS 26.1; Build/802)，macOS 版格式相同
+export function getEgernVersionFromUserAgent(userAgent) {
+    if (typeof userAgent !== 'string') return undefined;
+
+    const version = /\begern\/(\d+)\.(\d+)(?:\.(\d+))?/i.exec(userAgent);
+    if (!version) return undefined;
+
+    const build = /\bbuild\/(\d+)/i.exec(userAgent);
+    return {
+        version: [1, 2, 3].map((index) => parseInt(version[index] ?? '0', 10)),
+        build: build ? parseInt(build[1], 10) : undefined,
+    };
+}
+
+// 请求来自不低于 version（[主, 次, 修订]）build 构建的 Egern：先比版本号，同一版本再比构建号
+export function isEgernUserAgentAtLeast(userAgent, version, build) {
+    const client = getEgernVersionFromUserAgent(userAgent);
+    if (!client) return false;
+
+    const actual = [...client.version, client.build ?? 0];
+    const expected = [...version, build];
+    for (let index = 0; index < expected.length; index++) {
+        if (actual[index] !== expected[index]) {
+            return actual[index] > expected[index];
+        }
+    }
+    return true;
+}
