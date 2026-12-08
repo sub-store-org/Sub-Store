@@ -7,7 +7,7 @@ import { fetchFlowInfo } from '@/utils/flow-info';
 import { mapWithConcurrency, withTimeout } from '@/utils/concurrency';
 import { renderTemplate, formatDate } from '@/utils/flow-info-template';
 
-export const TARGETS = ['surge', 'stash', 'loon'];
+export const TARGETS = ['surge', 'stash', 'loon', 'egern', 'json'];
 export const DEFAULT_CONCURRENCY = 3;
 export const MAX_CONCURRENCY = 10;
 
@@ -84,6 +84,7 @@ export function normalizeConcurrency(value) {
 export function detectTarget(env = ENV()) {
     if (env.isStash) return 'stash';
     if (env.isLoon) return 'loon';
+    if (env.isEgern) return 'egern';
     return 'surge';
 }
 
@@ -233,6 +234,32 @@ export function renderOutput(target, { title, content }, options = {}) {
                 content,
                 htmlMessage: escapeHtml(content).replace(/\n/g, '<br>'),
             };
+        case 'egern': {
+            const lines = `${content}`.split('\n');
+            const textColor = options.textColor || '#FFFFFF';
+            return pick({
+                type: 'widget',
+                backgroundColor: options.backgroundColor,
+                padding: 16,
+                gap: 4,
+                children: [
+                    {
+                        type: 'text',
+                        text: title,
+                        font: { size: 'headline', weight: 'bold' },
+                        textColor,
+                    },
+                    ...lines.map((text) => ({
+                        type: 'text',
+                        text,
+                        font: { size: 'footnote' },
+                        textColor,
+                    })),
+                ],
+            });
+        }
+        case 'json':
+            return { title, content, subscriptions: options.items || [] };
         case 'surge':
         default:
             return pick({
@@ -259,6 +286,7 @@ export async function buildFlowInfoOutput(rawArgument) {
     // 未显式指定订阅时, 只展示有流量信息的订阅
     const visible = explicit ? items : items.filter((item) => item.flow);
     const count = visible.length;
+    const data = [];
     const lines = visible.map((item, index) => {
         const base = {
             name: item.displayName,
@@ -267,22 +295,25 @@ export async function buildFlowInfoOutput(rawArgument) {
             count,
         };
         if (item.flow) {
-            return renderTemplate(options.line, {
-                ...buildFlowVars(item.flow, options),
-                ...base,
-            });
+            const vars = { ...buildFlowVars(item.flow, options), ...base };
+            data.push({ ...vars, flow: item.flow });
+            return renderTemplate(options.line, vars);
         }
-        if (isNoFlowError(item.error)) {
-            return renderTemplate(options.noFlowLine, base);
-        }
-        return renderTemplate(options.errorLine, {
-            ...base,
-            error: describeError(item.error),
-        });
+        const error = isNoFlowError(item.error)
+            ? undefined
+            : describeError(item.error);
+        data.push({ ...base, error });
+        return isNoFlowError(item.error)
+            ? renderTemplate(options.noFlowLine, base)
+            : renderTemplate(options.errorLine, { ...base, error });
     });
 
     const separator = renderTemplate(options.separator);
     const content = lines.join(separator) || renderTemplate(options.empty);
     const title = renderTemplate(options.title, { count });
-    return renderOutput(options.target, { title, content }, options);
+    return renderOutput(
+        options.target,
+        { title, content },
+        { ...options, items: data },
+    );
 }

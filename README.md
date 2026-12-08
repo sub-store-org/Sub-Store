@@ -115,7 +115,7 @@ Arguments are joined by `&` (values may be URL-encoded), or passed as a JSON obj
 | Argument | Default | Description |
 | --- | --- | --- |
 | `sub` / `col` | | Subscription / collection names, comma separated. Without both, every subscription that has flow information is listed |
-| `target` | auto | `surge`, `stash` or `loon` |
+| `target` | auto | `surge`, `stash`, `loon`, `egern` or `json` (structured result with a `subscriptions` array) |
 | `preset` | `default` | Built-in line templates: `default`, `compact`, `detail`, `emoji` |
 | `title` | `订阅流量` | Title template, supports `{count}` |
 | `line` | from preset | Template of one subscription |
@@ -128,6 +128,7 @@ Arguments are joined by `&` (values may be URL-encoded), or passed as a JSON obj
 | `timeout` | | Timeout of a single subscription, in seconds |
 | `icon`, `iconColor`, `style` | | Surge only |
 | `icon`, `backgroundColor`, `url` | | Stash only |
+| `backgroundColor`, `textColor` | | Egern widget only |
 
 Template variables: `{name}` `{rawName}` `{used}` `{upload}` `{download}` `{total}` `{remaining}` `{percent}` `{remainingPercent}` `{expire}` `{expireDays}` `{resetDays}` `{planName}` `{appUrl}` `{index}` `{count}` (`{error}` in `errorLine`). A segment wrapped in `[...]` is dropped when any variable inside it is empty, e.g. `{name}: {used}[ / {total}][ until {expire}]`. Use `\[`, `\]`, `\{`, `\}` for literal brackets and `\n` for a new line.
 

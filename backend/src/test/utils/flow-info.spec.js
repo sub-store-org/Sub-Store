@@ -250,11 +250,35 @@ describe('flow info', function () {
             });
         });
 
+        it('renders egern and json outputs', async function () {
+            const egern = await render.buildFlowInfoOutput(
+                'sub=b&target=egern&backgroundColor=%23112233',
+            );
+            expect(egern.type).to.equal('widget');
+            expect(egern.backgroundColor).to.equal('#112233');
+            expect(egern.children[0].text).to.equal('订阅流量');
+            expect(egern.children[1].text).to.equal(
+                'Bee: 已用 2GB / 4GB  剩余 2GB',
+            );
+
+            const json = await render.buildFlowInfoOutput('sub=b&target=json');
+            expect(json.title).to.equal('订阅流量');
+            expect(json.content).to.equal('Bee: 已用 2GB / 4GB  剩余 2GB');
+            expect(json.subscriptions).to.have.length(1);
+            expect(json.subscriptions[0]).to.include({
+                name: 'Bee',
+                rawName: 'b',
+                used: '2GB',
+                total: '4GB',
+            });
+        });
+
         it('detects the target from the runtime', function () {
             expect(
                 render.detectTarget({ isStash: true, isSurge: true }),
             ).to.equal('stash');
             expect(render.detectTarget({ isLoon: true })).to.equal('loon');
+            expect(render.detectTarget({ isEgern: true })).to.equal('egern');
             expect(render.detectTarget({ isSurge: true })).to.equal('surge');
         });
 
