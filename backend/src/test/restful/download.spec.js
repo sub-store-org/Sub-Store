@@ -582,7 +582,7 @@ describe('download routes', function () {
         );
     });
 
-    it('emits XHTTP and HTTPUpgrade to Egern from 2.22.0 (802) by its User-Agent', async function () {
+    it('gates Egern XHTTP and HTTPUpgrade on includeUnsupportedProxy', async function () {
         state[SUBS_KEY][0].content = [
             VLESS_WS,
             VLESS_XHTTP,
@@ -593,34 +593,29 @@ describe('download routes', function () {
                 .split('\n')
                 .filter((line) => line.startsWith('  - '))
                 .map((line) => JSON.parse(line.slice(4)).vless.name);
-        const egern = (build) => ({
-            'user-agent': `egern/2.22.0 (iOS 26.1; Build/${build})`,
-        });
+        const headers = { 'user-agent': 'egern/2.22.0 (iOS 26.1; Build/802)' };
+        const options = { includeUnsupportedProxy: 'true' };
 
         for (const request of [
             requestDownloadSubscription,
             requestDownloadCollection,
         ]) {
-            // 不指定 target，由 User-Agent 判断为 Egern
-            const older = await request({}, egern(801));
-            expect(names(older.sent)).to.deep.equal(['VLESS WS']);
+            const standard = await request({}, headers);
+            expect(names(standard.sent)).to.deep.equal(['VLESS WS']);
 
-            const current = await request({}, egern(802));
-            expect(names(current.sent)).to.deep.equal([
+            const enabled = await request(options, headers);
+            expect(names(enabled.sent)).to.deep.equal([
                 'VLESS WS',
                 'VLESS XHTTP',
                 'VLESS HTTPUpgrade',
             ]);
-            expect(current.sent).to.include('"xhttp":{"path":"/xhttp"');
-            expect(current.sent).to.include(
+            expect(enabled.sent).to.include('"xhttp":{"path":"/xhttp"');
+            expect(enabled.sent).to.include(
                 '"http_upgrade_tls":{"path":"/upgrade"',
             );
 
-            const manual = await request(
-                { target: 'Egern', includeUnsupportedProxy: 'true' },
-                { 'user-agent': 'Mozilla/5.0' },
-            );
-            expect(names(manual.sent)).to.have.length(3);
+            const manual = await request({ target: 'Egern', ...options });
+            expect(manual.sent).to.equal(enabled.sent);
         }
     });
 

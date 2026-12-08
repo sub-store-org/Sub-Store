@@ -36,10 +36,7 @@ function captureErrors(fn) {
     }
 }
 
-// 来自 Egern 2.22.0 (802) 的请求：XHTTP、HTTPUpgrade 等从这个版本起输出
-const EGERN_2_22 = {
-    'client-user-agent': 'egern/2.22.0 (iOS 26.1; Build/802)',
-};
+const EGERN_OPT_IN = { 'include-unsupported-proxy': true };
 
 describe('Proxy structured producers', function () {
     it('filters unsupported Clash proxies by default and normalizes vmess ws early data', function () {
@@ -3394,9 +3391,9 @@ describe('Proxy structured producers', function () {
         }));
 
         const { result: internal, warnings } = captureWarns(() =>
-            produceInternal('Egern', proxies, EGERN_2_22),
+            produceInternal('Egern', proxies, EGERN_OPT_IN),
         );
-        const external = loadProducedYaml('Egern', proxies, EGERN_2_22);
+        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
 
         expect(warnings.join('\n')).to.include('up fast');
         for (const output of [internal, external.proxies]) {
@@ -3772,8 +3769,8 @@ describe('Proxy structured producers', function () {
         const getProxy = (items, name) =>
             items.find((item) => item.snell?.name === name)?.snell;
 
-        const internal = produceInternal('Egern', proxies, EGERN_2_22);
-        const external = loadProducedYaml('Egern', proxies, EGERN_2_22);
+        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
+        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
 
         for (const output of [internal, external.proxies]) {
             expect(output.map((item) => item.snell.name)).to.deep.equal([
@@ -3889,8 +3886,8 @@ describe('Proxy structured producers', function () {
         const getProxy = (items, type, name) =>
             items.find((item) => item[type]?.name === name)?.[type];
 
-        const internal = produceInternal('Egern', proxies, EGERN_2_22);
-        const external = loadProducedYaml('Egern', proxies, EGERN_2_22);
+        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
+        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
 
         for (const output of [internal, external.proxies]) {
             expect(output).to.have.length(4);
@@ -4035,8 +4032,8 @@ describe('Proxy structured producers', function () {
             items.find((item) => item[type]?.name === name)?.[type]?.transport
                 ?.xhttp;
 
-        const internal = produceInternal('Egern', proxies, EGERN_2_22);
-        const external = loadProducedYaml('Egern', proxies, EGERN_2_22);
+        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
+        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
 
         for (const output of [internal, external.proxies]) {
             // 写明 HTTP/1.1 的 stream-up 与未知 mode 丢弃
@@ -4190,8 +4187,8 @@ describe('Proxy structured producers', function () {
             items.find((item) => item.vless?.name === name)?.vless?.transport
                 ?.xhttp;
 
-        const internal = produceInternal('Egern', proxies, EGERN_2_22);
-        const external = loadProducedYaml('Egern', proxies, EGERN_2_22);
+        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
+        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
 
         for (const output of [internal, external.proxies]) {
             expect(output.map((item) => item.vless.name)).to.deep.equal([
@@ -4294,8 +4291,8 @@ describe('Proxy structured producers', function () {
         const getProxy = (items, name) =>
             items.find((item) => item.vless?.name === name)?.vless;
 
-        const internal = produceInternal('Egern', proxies, EGERN_2_22);
-        const external = loadProducedYaml('Egern', proxies, EGERN_2_22);
+        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
+        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
 
         for (const output of [internal, external.proxies]) {
             expect(output).to.have.length(3);
@@ -4317,7 +4314,7 @@ describe('Proxy structured producers', function () {
         }
     });
 
-    it('emits the Egern 2.22.0 (802) protocols only to clients that support them', function () {
+    it('emits Egern 2.22.0 additions only with include-unsupported-proxy', function () {
         const key = 'ptjHQxBQxTJ9MWr2cd5qWIflBSACHOevTauCQwa_71U';
         const proxies = [
             {
@@ -4416,53 +4413,36 @@ describe('Proxy structured producers', function () {
             produceInternal('Egern', proxies, opts),
             loadProducedYaml('Egern', proxies, opts).proxies,
         ];
-        const userAgent = (ua) => ({ 'client-user-agent': ua });
 
-        // 没有 UA、2.22.0 (802) 之前的 Egern、其他客户端：与之前的输出一致
-        for (const opts of [
-            {},
-            userAgent('egern/2.22.0 (iOS 26.1; Build/801)'),
-            userAgent('egern/2.21.3 (macOS 26.1; Build/790)'),
-            userAgent('Surge iOS/3000'),
-        ]) {
-            for (const output of produce(opts)) {
-                expect(
-                    nodes(output).map((proxy) => proxy.name),
-                    JSON.stringify(opts),
-                ).to.deep.equal(['Snell v4', 'Hysteria2', 'WS']);
-                const snell = getProxy(output, 'Snell v4');
-                expect(snell).to.not.have.property('obfs_uri');
-                expect(snell).to.not.have.property('udp_port');
-                const hysteria2 = getProxy(output, 'Hysteria2');
-                expect(hysteria2).to.have.property('bandwidth', 30);
-                expect(hysteria2).to.not.have.property('bandwidth_up');
-                expect(hysteria2).to.not.have.property('bandwidth_down');
-            }
+        for (const output of produce({})) {
+            expect(nodes(output).map((proxy) => proxy.name)).to.deep.equal([
+                'Snell v4',
+                'Hysteria2',
+                'WS',
+            ]);
+            const snell = getProxy(output, 'Snell v4');
+            expect(snell).to.not.have.property('obfs_uri');
+            expect(snell).to.not.have.property('udp_port');
+            const hysteria2 = getProxy(output, 'Hysteria2');
+            expect(hysteria2).to.have.property('bandwidth', 30);
+            expect(hysteria2).to.not.have.property('bandwidth_up');
+            expect(hysteria2).to.not.have.property('bandwidth_down');
         }
 
-        // 2.22.0 (802) 及以后的 Egern，或手动开启“包含官方/商店版不支持的协议”
-        for (const opts of [
-            EGERN_2_22,
-            userAgent('egern/2.22.1 (macOS 26.1; Build/815)'),
-            userAgent('egern/2.23.0 (iOS 26.2; Build/1)'),
-            { 'include-unsupported-proxy': true },
-        ]) {
-            for (const output of produce(opts)) {
-                expect(
-                    nodes(output).map((proxy) => proxy.name),
-                    JSON.stringify(opts),
-                ).to.deep.equal(proxies.map((proxy) => proxy.name));
-                expectSubset(getProxy(output, 'Snell v4'), {
-                    obfs_uri: '/obfs',
-                    udp_port: 8443,
-                });
-                const hysteria2 = getProxy(output, 'Hysteria2');
-                expectSubset(hysteria2, {
-                    bandwidth_up: 30,
-                    bandwidth_down: 100,
-                });
-                expect(hysteria2).to.not.have.property('bandwidth');
-            }
+        for (const output of produce(EGERN_OPT_IN)) {
+            expect(nodes(output).map((proxy) => proxy.name)).to.deep.equal(
+                proxies.map((proxy) => proxy.name),
+            );
+            expectSubset(getProxy(output, 'Snell v4'), {
+                obfs_uri: '/obfs',
+                udp_port: 8443,
+            });
+            const hysteria2 = getProxy(output, 'Hysteria2');
+            expectSubset(hysteria2, {
+                bandwidth_up: 30,
+                bandwidth_down: 100,
+            });
+            expect(hysteria2).to.not.have.property('bandwidth');
         }
     });
 
@@ -4531,8 +4511,8 @@ ${node(
         const download = (output, name) =>
             getProxy(output, name).transport.xhttp.extra.download_settings;
 
-        const internal = produceInternal('Egern', proxies, EGERN_2_22);
-        const external = loadProducedYaml('Egern', proxies, EGERN_2_22);
+        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
+        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
 
         for (const output of [internal, external.proxies]) {
             expect(output).to.have.length(5);
@@ -4589,8 +4569,8 @@ ${node(
         port: 8443
 `);
         for (const output of [
-            produceInternal('Egern', proxies, EGERN_2_22),
-            loadProducedYaml('Egern', proxies, EGERN_2_22).proxies,
+            produceInternal('Egern', proxies, EGERN_OPT_IN),
+            loadProducedYaml('Egern', proxies, EGERN_OPT_IN).proxies,
         ]) {
             // 与 Egern 自己导入 Clash 时相同：下行没写的 TLS、SNI、path 沿用节点本身的
             expect(
@@ -4651,8 +4631,8 @@ ${node(
 
         // 当成普通 TLS 输出会被 REALITY 服务端转给伪装站点，与 Egern 自己导入时一样丢弃
         for (const output of [
-            produceInternal('Egern', proxies, EGERN_2_22),
-            loadProducedYaml('Egern', proxies, EGERN_2_22).proxies,
+            produceInternal('Egern', proxies, EGERN_OPT_IN),
+            loadProducedYaml('Egern', proxies, EGERN_OPT_IN).proxies,
         ]) {
             expect(
                 output.map((item) => Object.values(item)[0].name),
@@ -4665,8 +4645,8 @@ ${node(
             'Snell v6 = snell, snell.example.com, 44046, psk=secret-psk-12345, version=6, mode=unshaped, udp-port=8443, udp-relay=true',
         );
         for (const output of [
-            produceInternal('Egern', snell, EGERN_2_22),
-            loadProducedYaml('Egern', snell, EGERN_2_22).proxies,
+            produceInternal('Egern', snell, EGERN_OPT_IN),
+            loadProducedYaml('Egern', snell, EGERN_OPT_IN).proxies,
         ]) {
             expectSubset(output[0], {
                 snell: {
@@ -4694,8 +4674,8 @@ ${node(
         // Xray 的 scMinPostsIntervalMs 可以从 0 或负数起（-1 即不限速）。Sub-Store 的解析器把
         // 这样的值留在 _extra_unsupported 里，与 Egern 自己导入时一样照用
         for (const output of [
-            produceInternal('Egern', proxies, EGERN_2_22),
-            loadProducedYaml('Egern', proxies, EGERN_2_22).proxies,
+            produceInternal('Egern', proxies, EGERN_OPT_IN),
+            loadProducedYaml('Egern', proxies, EGERN_OPT_IN).proxies,
         ]) {
             const xhttp = Object.fromEntries(
                 output.map(({ vless }) => [vless.name, vless.transport.xhttp]),
@@ -4760,8 +4740,8 @@ ${node(
             )[0].transport.xhttp;
 
         for (const output of [
-            produceInternal('Egern', proxies, EGERN_2_22),
-            loadProducedYaml('Egern', proxies, EGERN_2_22).proxies,
+            produceInternal('Egern', proxies, EGERN_OPT_IN),
+            loadProducedYaml('Egern', proxies, EGERN_OPT_IN).proxies,
         ]) {
             // mihomo 与 Egern 自己导入 Clash 时，明文只有 alpn 恰为 http/1.1 才走 HTTP/1.1，
             // 其余走 h2c，下行也是

@@ -1,6 +1,5 @@
 import $ from '@/core/app';
 import { isNotBlank, isPlainObject } from '@/utils';
-import { isEgernUserAgentAtLeast } from '@/utils/user-agent';
 import {
     getWireGuardAddressWithCIDR,
     isPresent,
@@ -21,24 +20,6 @@ const ipVersions = {
     'prefer-v6': 'v6_prefer',
 };
 
-// Egern 2.22.0 (802) 起支持 XHTTP、HTTPUpgrade、VLESS Encryption、xtls-rprx-vision-udp443、
-// Snell v6 及 mode / udp_port / aes / obfs_uri、Hysteria 2 的 bandwidth_up / bandwidth_down。
-// 旧版读不了其中的传输层，有一个节点读不了整份订阅都会加载失败，所以只在请求来自
-// 2.22.0 (802) 及以后的 Egern，或开启了“包含官方/商店版不支持的协议”时输出
-const EGERN_2_22_VERSION = [2, 22, 0];
-const EGERN_2_22_BUILD = 802;
-
-function supportsEgern222(opts) {
-    return (
-        Boolean(opts['include-unsupported-proxy']) ||
-        isEgernUserAgentAtLeast(
-            opts['client-user-agent'],
-            EGERN_2_22_VERSION,
-            EGERN_2_22_BUILD,
-        )
-    );
-}
-
 // Egern VMess / VLESS 支持的 network
 const EGERN_LEGACY_V2RAY_NETWORKS = ['h2', 'http', 'ws', 'tcp', 'grpc'];
 // 2.22.0 (802) 起加上 XHTTP 与 HTTPUpgrade；httpupgrade 是 3x-ui 的 Clash 写法
@@ -51,14 +32,15 @@ const EGERN_V2RAY_NETWORKS = [
 export default function Egern_Producer() {
     const type = 'ALL';
     const produce = (proxies, type, opts = {}) => {
-        const egern222 = supportsEgern222(opts);
-        const v2rayNetworks = egern222
+        // 旧版 Egern 遇到不支持的传输层会拒绝整份订阅。
+        const includeUnsupportedProxy = opts['include-unsupported-proxy'];
+        const v2rayNetworks = includeUnsupportedProxy
             ? EGERN_V2RAY_NETWORKS
             : EGERN_LEGACY_V2RAY_NETWORKS;
-        const trojanNetworks = egern222
+        const trojanNetworks = includeUnsupportedProxy
             ? ['http', 'ws', 'tcp', 'httpupgrade']
             : ['http', 'ws', 'tcp'];
-        const vlessFlows = egern222
+        const vlessFlows = includeUnsupportedProxy
             ? [
                   'xtls-rprx-vision',
                   // Xray 客户端的写法，Egern 按 xtls-rprx-vision 处理
@@ -66,7 +48,7 @@ export default function Egern_Producer() {
                   '',
               ]
             : ['xtls-rprx-vision', ''];
-        const maxSnellVersion = egern222 ? 6 : 5;
+        const maxSnellVersion = includeUnsupportedProxy ? 6 : 5;
         // https://egernapp.com/zh-CN/docs/configuration/proxies
         const list = proxies
             .filter((proxy) => {
@@ -155,14 +137,14 @@ export default function Egern_Producer() {
                 ) {
                     return false;
                 } else if (
-                    !egern222 &&
+                    !includeUnsupportedProxy &&
                     ['ws'].includes(proxy.network) &&
                     proxy['ws-opts']?.['v2ray-http-upgrade']
                 ) {
                     // 2.22.0 (802) 之前没有 HTTPUpgrade，与原来一样有值即丢弃
                     return false;
                 } else if (
-                    egern222 &&
+                    includeUnsupportedProxy &&
                     isEgernHttpUpgrade(proxy) &&
                     !['vmess', 'vless', 'trojan'].includes(proxy.type)
                 ) {
@@ -295,7 +277,7 @@ export default function Egern_Producer() {
                             server: proxy.server,
                             port: proxy.port,
                             auth: proxy.password,
-                            ...(egern222
+                            ...(includeUnsupportedProxy
                                 ? getEgernBandwidths(proxy)
                                 : isPresent(proxy, 'up')
                                 ? {
@@ -466,7 +448,7 @@ export default function Egern_Producer() {
                         };
                     } else if (proxy.type === 'vless') {
                         if (
-                            !egern222 &&
+                            !includeUnsupportedProxy &&
                             proxy.encryption &&
                             proxy.encryption !== 'none'
                         ) {
@@ -474,7 +456,7 @@ export default function Egern_Producer() {
                                 `VLESS encryption is not supported`,
                             );
                         }
-                        const encryption = egern222
+                        const encryption = includeUnsupportedProxy
                             ? getEgernVlessEncryption(proxy.encryption)
                             : undefined;
                         if (isEgernHttpUpgrade(proxy)) {
@@ -633,13 +615,17 @@ export default function Egern_Producer() {
                         );
                         const obfs = proxy['obfs-opts']?.mode || proxy.obfs;
                         // 与 Surge 一致：v6 不支持混淆，v4/v5 不支持 TLS 混淆
-                        if (egern222 && snellVersion === 6 && obfs) {
+                        if (
+                            includeUnsupportedProxy &&
+                            snellVersion === 6 &&
+                            obfs
+                        ) {
                             throw new Error(
                                 `Snell version 6 does not support obfs`,
                             );
                         }
                         if (
-                            egern222 &&
+                            includeUnsupportedProxy &&
                             [4, 5].includes(snellVersion) &&
                             obfs === 'tls'
                         ) {
@@ -668,7 +654,7 @@ export default function Egern_Producer() {
                                 proxy['obfs-host'] ||
                                 proxy.obfs_host,
                             tfo: getTfo(proxy),
-                            ...(egern222
+                            ...(includeUnsupportedProxy
                                 ? getEgernSnellOptions(
                                       original,
                                       snellVersion,

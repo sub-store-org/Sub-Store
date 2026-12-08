@@ -3181,20 +3181,14 @@ describe('Proxy text producers', function () {
         );
     });
 
-    it('produces Surge Snell v6 and filters v6 obfs', function () {
+    it('round-trips Surge Snell v6 with a UDP port and filters v6 obfs', function () {
+        const [snell] = ProxyUtils.parse(
+            'Surge Snell v6=snell,snell.example.com,443,version=6,psk="secret",mode=unsafe-raw,udp-port=8443',
+        );
         const { result: output, errors } = captureErrors(() =>
             ProxyUtils.produce(
                 [
-                    {
-                        type: 'snell',
-                        name: 'Surge Snell v6',
-                        server: 'snell.example.com',
-                        port: 443,
-                        psk: 'secret',
-                        version: 6,
-                        mode: 'unsafe-raw',
-                        udp: true,
-                    },
+                    snell,
                     {
                         type: 'snell',
                         name: 'Surge Snell v5 Mode',
@@ -3227,7 +3221,7 @@ describe('Proxy text producers', function () {
 
         expect(output).to.equal(
             [
-                'Surge Snell v6=snell,snell.example.com,443,version=6,psk="secret",mode=unsafe-raw',
+                'Surge Snell v6=snell,snell.example.com,443,version=6,psk="secret",mode=unsafe-raw,udp-port=8443',
                 'Surge Snell v5 Mode=snell,snell.example.com,443,version=5,psk="secret"',
             ].join('\n'),
         );

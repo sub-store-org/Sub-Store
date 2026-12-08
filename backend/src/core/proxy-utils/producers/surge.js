@@ -800,6 +800,7 @@ function snell(proxy) {
     if (Number(proxy.version) === 6) {
         result.appendIfPresent(`,mode=${proxy.mode}`, 'mode');
     }
+    result.appendIfPresent(`,udp-port=${proxy['udp-port']}`, 'udp-port');
 
     // obfs
     result.appendIfPresent(
