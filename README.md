@@ -72,19 +72,64 @@ Sub-Store also supports a configurable browser CORS allowlist for the backend AP
 - Proxy App modules use the `cors` module argument; the default is `https://sub-store.vercel.app,http://substore.stash,https://substore.stash,https://sub.xream.eu.org`.
 - Multiple origins can be separated by commas. Origins are matched exactly by scheme, host, and port. Set the value to `*` only when you accept the risk of any website reading the local backend through browser CORS.
 
-## Surge Information Panel
+## Subscription Flow Info Script
 
-`flow-panel.min.js` is a `generic` script that shows the remaining data and expiry date of your subscriptions in a Surge Information Panel. It reads the data stored by Sub-Store and uses the same logic as `/api/sub/flow/:name`, so one line is shown per subscription (nothing is merged).
+`flow-info.min.js` is a `generic` script that shows the data usage and expiry date of your subscriptions in a proxy app panel (Surge Panel, Stash Tile, Loon generic script). It reads the data stored by Sub-Store and uses the same logic as `/api/sub/flow/:name`, so one line is shown per subscription (nothing is merged). The script requests no Sub-Store HTTP API, so it also works where script requests are not processed by MITM/scripts.
+
+Surge:
 
 ```
 [Panel]
 SubStoreFlow = script-name=SubStoreFlow,update-interval=3600
 
 [Script]
-SubStoreFlow = type=generic,timeout=30,script-path=https://github.com/sub-store-org/Sub-Store/releases/latest/download/flow-panel.min.js,argument=sub=sub1,sub2&title=Subscriptions
+SubStoreFlow = type=generic,timeout=30,script-path=https://github.com/sub-store-org/Sub-Store/releases/latest/download/flow-info.min.js,argument=sub=sub1,sub2&title=Subscriptions
 ```
 
-Arguments (joined by `&`): `sub` (subscription names, comma separated), `col` (collection names; their subscriptions are listed), `title`, `style`. Without `sub` and `col`, every subscription that has flow information is listed.
+Stash:
+
+```yaml
+tiles:
+  - name: sub-store-flow
+    interval: 3600
+    title: Subscriptions
+    icon: chart.bar.fill
+    backgroundColor: '#663399'
+    argument: 'sub=sub1,sub2'
+
+script-providers:
+  sub-store-flow:
+    url: https://github.com/sub-store-org/Sub-Store/releases/latest/download/flow-info.min.js
+    interval: 86400
+```
+
+Loon:
+
+```
+[Script]
+generic script-path=https://github.com/sub-store-org/Sub-Store/releases/latest/download/flow-info.min.js, tag=SubStoreFlow, timeout=30, argument=[sub=sub1,sub2]
+```
+
+Arguments are joined by `&` (values may be URL-encoded), or passed as a JSON object:
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `sub` / `col` | | Subscription / collection names, comma separated. Without both, every subscription that has flow information is listed |
+| `target` | auto | `surge`, `stash` or `loon` |
+| `preset` | `default` | Built-in line templates: `default`, `compact`, `detail`, `emoji` |
+| `title` | `订阅流量` | Title template, supports `{count}` |
+| `line` | from preset | Template of one subscription |
+| `noFlowLine` | `{name}: 无流量信息` | Template when a subscription has no flow information |
+| `errorLine` | `{name}: {error}` | Template when fetching a subscription fails |
+| `separator` | `\n` | Line separator |
+| `empty` | `没有可显示的订阅` | Content when nothing is shown |
+| `dateFormat` | `YYYY-MM-DD` | Tokens: `YYYY` `MM` `DD` `HH` `mm` `ss` |
+| `concurrency` | `3` | Subscriptions fetched at the same time (1-10) |
+| `timeout` | | Timeout of a single subscription, in seconds |
+| `icon`, `iconColor`, `style` | | Surge only |
+| `icon`, `backgroundColor`, `url` | | Stash only |
+
+Template variables: `{name}` `{rawName}` `{used}` `{upload}` `{download}` `{total}` `{remaining}` `{percent}` `{remainingPercent}` `{expire}` `{expireDays}` `{resetDays}` `{planName}` `{appUrl}` `{index}` `{count}` (`{error}` in `errorLine`). A segment wrapped in `[...]` is dropped when any variable inside it is empty, e.g. `{name}: {used}[ / {total}][ until {expire}]`. Use `\[`, `\]`, `\{`, `\}` for literal brackets and `\n` for a new line.
 
 ## Node push notifications
 
