@@ -1,9 +1,4 @@
-import {
-    NetworkError,
-    InternalServerError,
-    ResourceNotFoundError,
-    RequestInvalidError,
-} from './errors';
+import { ResourceNotFoundError, RequestInvalidError } from './errors';
 import {
     deleteByName,
     findByName,
@@ -17,16 +12,12 @@ import {
     ARTIFACTS_KEY,
     FILES_KEY,
 } from '@/constants';
-import {
-    getFlowHeaders,
-    parseFlowHeaders,
-    getRmainingDays,
-} from '@/utils/flow';
+import { fetchFlowInfo } from '@/utils/flow-info';
 import { archiveSubscription } from '@/utils/archive';
 import { success, failed } from './response';
 import $ from '@/core/app';
 import { formatDateTime } from '@/utils';
-import { maskAgeSecretInUrl, normalizeAgePublicKeyConfig } from '@/utils/age';
+import { normalizeAgePublicKeyConfig } from '@/utils/age';
 import { normalizeEditorLanguageConfig } from '@/utils/editor-language';
 
 if (!$.read(SUBS_KEY)) $.write({}, SUBS_KEY);
@@ -47,206 +38,15 @@ export default function register($app) {
 
 // subscriptions API
 async function getFlowInfo(req, res) {
-    let { name } = req.params;
-    let { url } = req.query;
-    if (url) {
-        $.info(`指定远程订阅 URL: ${maskAgeSecretInUrl(url)}`);
-    }
-    const allSubs = $.read(SUBS_KEY);
-    const sub = findByName(allSubs, name);
-    if (!sub) {
-        failed(
-            res,
-            new ResourceNotFoundError(
-                'RESOURCE_NOT_FOUND',
-                `Subscription ${name} does not exist!`,
-            ),
-            404,
-        );
-        return;
-    }
-    if (req.query.noFlow || sub.noFlow) {
-        failed(
-            res,
-            new RequestInvalidError(
-                'NO_FLOW_INFO',
-                'N/A',
-                `Subscription ${name}: noFlow`,
-            ),
-            400,
-        );
-        return;
-    }
-    if (
-        sub.source === 'local' &&
-        !['localFirst', 'remoteFirst'].includes(sub.mergeSources)
-    ) {
-        if (sub.subUserinfo) {
-            let subUserInfo;
-            if (/^https?:\/\//.test(sub.subUserinfo)) {
-                try {
-                    subUserInfo = await getFlowHeaders(
-                        undefined,
-                        undefined,
-                        undefined,
-                        sub.proxy,
-                        sub.subUserinfo,
-                    );
-                } catch (e) {
-                    $.error(
-                        `订阅 ${name} 使用自定义流量链接 ${
-                            sub.subUserinfo
-                        } 获取流量信息时发生错误: ${JSON.stringify(e)}`,
-                    );
-                }
-            } else {
-                subUserInfo = sub.subUserinfo;
-            }
-            try {
-                success(res, {
-                    ...parseFlowHeaders(subUserInfo),
-                });
-            } catch (e) {
-                $.error(
-                    `Failed to parse flow info for local subscription ${name}: ${
-                        e.message ?? e
-                    }`,
-                );
-                failed(
-                    res,
-                    new RequestInvalidError(
-                        'NO_FLOW_INFO',
-                        'N/A',
-                        `Failed to parse flow info`,
-                    ),
-                );
-            }
-        } else {
-            failed(
-                res,
-                new RequestInvalidError(
-                    'NO_FLOW_INFO',
-                    'N/A',
-                    `Local subscription ${name} has no flow information!`,
-                ),
-            );
-        }
-        return;
-    }
+    const { name } = req.params;
     try {
-        url =
-            `${url || sub.url}`
-                .split(/[\r\n]+/)
-                .map((i) => i.trim())
-                .filter((i) => i.length)?.[0] || '';
-
-        let $arguments = {};
-        const rawArgs = url.split('#');
-        url = url.split('#')[0];
-        if (rawArgs.length > 1) {
-            try {
-                // 支持 `#${encodeURIComponent(JSON.stringify({arg1: "1"}))}`
-                $arguments = JSON.parse(decodeURIComponent(rawArgs[1]));
-            } catch (e) {
-                for (const pair of rawArgs[1].split('&')) {
-                    const key = pair.split('=')[0];
-                    const value = pair.split('=')[1];
-                    // 部分兼容之前的逻辑 const value = pair.split('=')[1] || true;
-                    $arguments[key] =
-                        value == null || value === ''
-                            ? true
-                            : decodeURIComponent(value);
-                }
-            }
-        }
-        if ($arguments.noFlow || !/^https?/.test(url)) {
-            failed(
-                res,
-                new RequestInvalidError(
-                    'NO_FLOW_INFO',
-                    'N/A',
-                    `Subscription ${name}: noFlow`,
-                ),
-            );
-            return;
-        }
-        const flowHeaders = await getFlowHeaders(
-            $arguments?.insecure ? `${url}#insecure` : url,
-            $arguments.flowUserAgent,
-            undefined,
-            sub.proxy,
-            $arguments.flowUrl,
-            $arguments.flowHeaders,
-        );
-        if (!flowHeaders && !sub.subUserinfo) {
-            failed(
-                res,
-                new InternalServerError(
-                    'NO_FLOW_INFO',
-                    'No flow info',
-                    `Failed to fetch flow headers`,
-                ),
-            );
-            return;
-        }
-        try {
-            const remainingDays = getRmainingDays({
-                resetDay: $arguments.resetDay,
-                startDate: $arguments.startDate,
-                cycleDays: $arguments.cycleDays,
-            });
-            let subUserInfo;
-            if (/^https?:\/\//.test(sub.subUserinfo)) {
-                try {
-                    subUserInfo = await getFlowHeaders(
-                        undefined,
-                        undefined,
-                        undefined,
-                        sub.proxy,
-                        sub.subUserinfo,
-                    );
-                } catch (e) {
-                    $.error(
-                        `订阅 ${name} 使用自定义流量链接 ${
-                            sub.subUserinfo
-                        } 获取流量信息时发生错误: ${JSON.stringify(e)}`,
-                    );
-                }
-            } else {
-                subUserInfo = sub.subUserinfo;
-            }
-            const result = {
-                ...parseFlowHeaders(
-                    [subUserInfo, flowHeaders].filter((i) => i).join('; '),
-                ),
-            };
-            if (remainingDays != null) {
-                result.remainingDays = remainingDays;
-            }
-            success(res, result);
-        } catch (e) {
-            $.error(
-                `Failed to parse flow info for local subscription ${name}: ${
-                    e.message ?? e
-                }`,
-            );
-            failed(
-                res,
-                new RequestInvalidError(
-                    'NO_FLOW_INFO',
-                    'N/A',
-                    `Failed to parse flow info`,
-                ),
-            );
-        }
-    } catch (err) {
-        failed(
-            res,
-            new NetworkError(
-                `URL_NOT_ACCESSIBLE`,
-                `The URL for subscription ${name} is inaccessible.`,
-            ),
-        );
+        const data = await fetchFlowInfo(name, {
+            url: req.query.url,
+            noFlow: req.query.noFlow,
+        });
+        success(res, data);
+    } catch (e) {
+        failed(res, e, e?.statusCode);
     }
 }
 

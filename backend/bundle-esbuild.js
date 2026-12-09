@@ -120,6 +120,10 @@ const nodeBuiltinExternalPlugin = {
             src: 'src/products/cron-sync-artifacts.js',
             dest: 'dist/cron-sync-artifacts.min.js',
         },
+        {
+            src: 'src/products/flow-info.js',
+            dest: 'dist/flow-info.min.js',
+        },
         { src: 'src/products/sub-store-0.js', dest: 'dist/sub-store-0.min.js' },
         { src: 'src/products/sub-store-1.js', dest: 'dist/sub-store-1.min.js' },
     ];

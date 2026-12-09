@@ -334,6 +334,20 @@ describe('download routes', function () {
         expect(res.sent.error.code).to.equal('NO_FLOW_INFO');
     });
 
+    it('returns 500 when the subscription URL disables the flow endpoint', async function () {
+        const sub = state[SUBS_KEY][0];
+        sub.source = 'remote';
+        for (const url of [
+            'https://example.test/sub#noFlow',
+            'file://sub.yaml',
+        ]) {
+            sub.url = url;
+            const res = await requestSubscriptionFlow({});
+            expect(res.statusCode).to.equal(500);
+            expect(res.sent.error.code).to.equal('NO_FLOW_INFO');
+        }
+    });
+
     it('skips validCheck flow requests for direct and internal file noFlow links', async function () {
         const originalHTTP = openApi.HTTP;
 
