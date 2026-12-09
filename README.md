@@ -20,10 +20,6 @@ RapidProxy 提供 90M+ 住宅 IP，覆盖 195+ 个国家和地区，支持 HTTP(
 <br/>使用优惠码 RAPID10，享受 10% 折扣。<br/><a href="https://www.rapidproxy.io/?ref=sub">访问 RapidProxy</a></td>
 </tr>
 <tr>
-<td width="180"><a href="https://mtnapi.com/r/cvctl"><img src="./assets/banners/mtnapi.png" alt="mtnapi" width="150"></a></td>
-<td><a href="https://mtnapi.com/r/cvctl">千山算力</a> 是一家稳定、低价的 AI 服务中转商，GPT 模型最低倍率 0.07x，支持 GPT 2.6 最新生图模型，价格最低 0.05/张，每周四限时活动，不定期开展福利，支持开票，欢迎广大用户接入。<a href="https://mtnapi.com/r/cvctl">注册使用</a></td>
-</tr>
-<tr>
 <td width="180"><a href="https://api.muteki.site/register?aff=XREAM&promo=XREAM"><img src="./assets/banners/MaruCode.jpg" alt="MaruCode" width="150"></a></td>
 <td><a href="https://api.muteki.site/register?aff=XREAM&promo=XREAM">MaruCode</a> 是一家偶尔做做慈善的小破站 API，自营号池，已运营半年有余，本站不搞充值营销套路，主要提供 Codex(GPT 6.2 Astra Sol等)、Claude Code(Claude Fable 5.2 Opus 5.5等)、GPT Image 2.6 等主流模型，支持 WebSocket 协议，明码标价(Codex 0.3x, CC 1.7x)，透明汇率(1:1)，欢迎学校、企业、工作室个人对接. <a href="https://images-2.muteki.site">生图工作台 🖼</a></td>
 </tr>
@@ -94,8 +90,8 @@ tiles:
     interval: 3600
     title: Subscriptions
     icon: chart.bar.fill
-    backgroundColor: '#663399'
-    argument: 'sub=sub1,sub2'
+    backgroundColor: "#663399"
+    argument: "sub=sub1,sub2"
 
 script-providers:
   sub-store-flow:
@@ -114,20 +110,20 @@ Flow requests use the existing Sub-Store `backendRequestConcurrency` and `defaul
 
 Arguments are joined by `&` (values may be URL-encoded), or passed as a JSON object:
 
-| Argument | Default | Description |
-| --- | --- | --- |
-| `sub` / `col` | | Subscription / collection names, comma separated. Without both, every subscription that has flow information is listed |
-| `target` | auto | `surge`, `stash`, `loon`, `egern` or `json` (structured result with a `subscriptions` array) |
-| `preset` | `default` | Built-in line templates: `default`, `compact`, `detail`, `emoji` |
-| `title` | `订阅流量` | Title template, supports `{count}` |
-| `line` | from preset | Template of one subscription |
-| `noFlowLine` | `{name}: 无流量信息` | Template when a subscription has no flow information |
-| `errorLine` | `{name}: {error}` | Template when fetching a subscription fails |
-| `separator` | `\n` | Line separator |
-| `empty` | `没有可显示的订阅` | Content when nothing is shown |
-| `dateFormat` | `YYYY-MM-DD` | Tokens: `YYYY` `MM` `DD` `HH` `mm` `ss` |
-| `icon`, `iconColor`, `style` | | Surge / Egern (same output as Surge) |
-| `icon`, `backgroundColor`, `url` | | Stash only |
+| Argument                         | Default              | Description                                                                                                            |
+| -------------------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `sub` / `col`                    |                      | Subscription / collection names, comma separated. Without both, every subscription that has flow information is listed |
+| `target`                         | auto                 | `surge`, `stash`, `loon`, `egern` or `json` (structured result with a `subscriptions` array)                           |
+| `preset`                         | `default`            | Built-in line templates: `default`, `compact`, `detail`, `emoji`                                                       |
+| `title`                          | `订阅流量`           | Title template, supports `{count}`                                                                                     |
+| `line`                           | from preset          | Template of one subscription                                                                                           |
+| `noFlowLine`                     | `{name}: 无流量信息` | Template when a subscription has no flow information                                                                   |
+| `errorLine`                      | `{name}: {error}`    | Template when fetching a subscription fails                                                                            |
+| `separator`                      | `\n`                 | Line separator                                                                                                         |
+| `empty`                          | `没有可显示的订阅`   | Content when nothing is shown                                                                                          |
+| `dateFormat`                     | `YYYY-MM-DD`         | Tokens: `YYYY` `MM` `DD` `HH` `mm` `ss`                                                                                |
+| `icon`, `iconColor`, `style`     |                      | Surge / Egern (same output as Surge)                                                                                   |
+| `icon`, `backgroundColor`, `url` |                      | Stash only                                                                                                             |
 
 Template variables: `{name}` `{rawName}` `{used}` `{upload}` `{download}` `{total}` `{remaining}` `{percent}` `{remainingPercent}` `{expire}` `{expireDays}` `{resetDays}` `{planName}` `{appUrl}` `{index}` `{count}` (`{error}` in `errorLine`). A segment wrapped in `[...]` is dropped when any variable inside it is empty, e.g. `{name}: {used}[ / {total}][ until {expire}]`. Use `\[`, `\]`, `\{`, `\}` for literal brackets and `\n` for a new line.
 
