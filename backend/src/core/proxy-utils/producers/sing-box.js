@@ -82,6 +82,24 @@ const tfoParser = (proxy, parsedProxy) => {
     if (!parsedProxy.tcp_fast_open) delete parsedProxy.tcp_fast_open;
 };
 
+const udpNatParser = (proxy, parsedProxy) => {
+    const udpNatMax = parseSafeIntegerValue(proxy._udp_nat_max);
+    parsedProxy.udp_nat_max =
+        udpNatMax != null && udpNatMax <= 4294967295 ? udpNatMax : undefined;
+    for (const field of ['udp_mapping', 'udp_filtering']) {
+        const value = proxy[`_${field}`];
+        if (
+            [
+                'endpoint_independent',
+                'address_dependent',
+                'address_and_port_dependent',
+            ].includes(value)
+        ) {
+            parsedProxy[field] = value;
+        }
+    }
+};
+
 const smuxParser = (smux, proxy) => {
     if (!smux || !smux.enabled) return;
     proxy.multiplex = { enabled: true };
@@ -1208,6 +1226,114 @@ const anytlsParser = (proxy = {}, includeUnsupportedProxy = false) => {
     domainResolverParser(proxy, parsedProxy);
     return parsedProxy;
 };
+
+const masqueParser = (proxy) => {
+    if (proxy['private-key'] || proxy['public-key']) {
+        throw new Error(
+            `Platform sing-box does not support WARP MASQUE for proxy ${proxy.name}`,
+        );
+    }
+    const versions = { h1: 1, h2: 2, h3: 3, quic: 3 };
+    if (proxy.network && !Object.hasOwn(versions, proxy.network)) {
+        throw new Error(
+            `Platform sing-box does not support MASQUE network ${proxy.network} for proxy ${proxy.name}`,
+        );
+    }
+    const rawVersion = proxy._version ?? versions[proxy.network];
+    const version = parseSafeIntegerValue(rawVersion);
+    if (rawVersion != null && (version == null || version > 3)) {
+        throw new Error(`Invalid MASQUE HTTP version for proxy ${proxy.name}`);
+    }
+    const httpVersion = version || 3;
+    const port = parseSafeIntegerValue(proxy.port);
+    if (!port || port > 65535) throw new Error('invalid port');
+    if (typeof proxy.server !== 'string' || !proxy.server.trim())
+        throw new Error('missing server');
+
+    const mtu = parseSafeIntegerValue(proxy.mtu);
+    const routes =
+        typeof proxy['advertise-routes'] === 'string'
+            ? [proxy['advertise-routes']]
+            : proxy['advertise-routes'];
+    const parsedProxy = {
+        type: 'masque-client',
+        tag: proxy.name,
+        server: proxy.server,
+        server_port: port,
+        username: proxy.username,
+        password: proxy.password,
+        path: typeof proxy.path === 'string' ? proxy.path : undefined,
+        version: version ?? undefined,
+        advertise_routes: Array.isArray(routes) ? routes : undefined,
+        system: typeof proxy.system === 'boolean' ? proxy.system : undefined,
+        name: typeof proxy._name === 'string' ? proxy._name : undefined,
+        mtu: mtu != null && mtu <= 4294967295 ? mtu : undefined,
+        udp_timeout: proxy['udp-timeout'],
+        tls: { enabled: true, server_name: proxy.server, insecure: false },
+    };
+    if (isPlainObject(proxy.headers)) {
+        parsedProxy.headers = Object.fromEntries(
+            Object.entries(proxy.headers).map(([key, value]) => [
+                key,
+                Array.isArray(value) ? value.map(String) : String(value),
+            ]),
+        );
+    }
+    for (const field of ['disable_version_fallback', 'on_demand']) {
+        const value = proxy[`_${field}`];
+        if (typeof value === 'boolean') parsedProxy[field] = value;
+    }
+    if (httpVersion >= 2) {
+        for (const field of [
+            'idle_timeout',
+            'keep_alive_period',
+            'stream_receive_window',
+            'connection_receive_window',
+        ]) {
+            if (typeof proxy[`_${field}`] === 'string')
+                parsedProxy[field] = proxy[`_${field}`];
+        }
+        const maxStreams = parseSafeIntegerValue(proxy._max_concurrent_streams);
+        if (maxStreams != null) parsedProxy.max_concurrent_streams = maxStreams;
+    }
+    if (httpVersion === 3) {
+        const packetSize = parseSafeIntegerValue(proxy._initial_packet_size);
+        if (packetSize != null && packetSize <= 65535)
+            parsedProxy.initial_packet_size = packetSize;
+        if (typeof proxy._disable_path_mtu_discovery === 'boolean')
+            parsedProxy.disable_path_mtu_discovery =
+                proxy._disable_path_mtu_discovery;
+    }
+    if (proxy['fast-open']) parsedProxy.udp_fragment = true;
+    udpNatParser(proxy, parsedProxy);
+    tfoParser(proxy, parsedProxy);
+    detourParser(proxy, parsedProxy);
+    tlsParser(proxy, parsedProxy);
+    const { tls } = parsedProxy;
+    const verifyName = proxy['name-cert-verify'];
+    if (verifyName && !tls.insecure && verifyName !== tls.server_name) {
+        if (!tls.disable_sni && (proxy.sni || proxy.servername || proxy.peer)) {
+            throw new Error(
+                `Platform sing-box MASQUE requires matching TLS server and certificate names for proxy ${proxy.name}`,
+            );
+        }
+        tls.server_name = verifyName;
+    }
+    if (
+        proxy['keystore-client-cert'] &&
+        (!(tls.client_certificate?.length || tls.client_certificate_path) ||
+            !(tls.client_key?.length || tls.client_key_path))
+    ) {
+        throw new Error(
+            `Platform sing-box MASQUE requires a client certificate and key for proxy ${proxy.name}`,
+        );
+    }
+    if (httpVersion === 3) delete tls.utls;
+    ipVersionParser(proxy, parsedProxy);
+    domainResolverParser(proxy, parsedProxy);
+    return parsedProxy;
+};
+
 const tailscaleParser = (proxy = {}) => {
     const useControlHTTPClient = hasControlHTTPClient(proxy);
     const listenPort = parseSafeIntegerValue(proxy._listen_port);
@@ -1282,7 +1408,6 @@ const wireguardParser = (proxy = {}) => {
         .map((family) => getWireGuardAddressWithCIDR(proxy, family))
         .filter((i) => i);
     const listenPort = parseSafeIntegerValue(proxy._listen_port);
-    const udpNatMax = parseSafeIntegerValue(proxy._udp_nat_max);
     const parsedProxy = {
         system: !!proxy.system,
         name: typeof proxy._name === 'string' ? proxy._name : undefined,
@@ -1294,10 +1419,6 @@ const wireguardParser = (proxy = {}) => {
                 : undefined,
         mtu: proxy.mtu ? parseInt(`${proxy.mtu}`, 10) : undefined,
         udp_timeout: proxy['udp-timeout'],
-        udp_nat_max:
-            udpNatMax != null && udpNatMax <= 4294967295
-                ? udpNatMax
-                : undefined,
         workers: proxy['workers']
             ? parseInt(`${proxy['workers']}`, 10)
             : undefined,
@@ -1311,17 +1432,7 @@ const wireguardParser = (proxy = {}) => {
         pre_shared_key: proxy['pre-shared-key'],
         reserved: [],
     };
-    for (const field of ['udp_mapping', 'udp_filtering']) {
-        if (
-            [
-                'endpoint_independent',
-                'address_dependent',
-                'address_and_port_dependent',
-            ].includes(proxy[`_${field}`])
-        ) {
-            parsedProxy[field] = proxy[`_${field}`];
-        }
-    }
+    udpNatParser(proxy, parsedProxy);
     if (parsedProxy.server_port < 0 || parsedProxy.server_port > 65535)
         throw 'invalid port';
     if (proxy['fast-open']) parsedProxy.udp_fragment = true;
@@ -1672,6 +1783,15 @@ export default function singbox_Producer() {
                         case 'tailscale':
                             list.push(tailscaleParser(proxy));
                             break;
+                        case 'masque':
+                        case 'masque-surge':
+                            if (!opts['include-unsupported-proxy']) {
+                                throw new Error(
+                                    `Platform sing-box does not support proxy type: ${proxy.type}`,
+                                );
+                            }
+                            list.push(masqueParser(proxy));
+                            break;
                         default:
                             throw new Error(
                                 `Platform sing-box does not support proxy type: ${proxy.type}`,
@@ -1689,7 +1809,10 @@ export default function singbox_Producer() {
                     ) {
                         for (let i = listStart; i < list.length; i++) {
                             const outbound = list[i];
-                            if (outbound.tls)
+                            if (
+                                outbound.tls &&
+                                outbound.type !== 'masque-client'
+                            )
                                 outbound.tls.certificate_server_name =
                                     proxy['name-cert-verify'];
                         }
@@ -1705,7 +1828,11 @@ export default function singbox_Producer() {
 
         const categorized = list.reduce(
             (result, item) => {
-                if (['wireguard', 'tailscale'].includes(item.type)) {
+                if (
+                    ['wireguard', 'tailscale', 'masque-client'].includes(
+                        item.type,
+                    )
+                ) {
                     result.endpoints.push(item);
                 } else {
                     result.outbounds.push(item);

@@ -5850,6 +5850,151 @@ ${node(
         ).to.deep.equal(['172.16.0.0/16']);
     });
 
+    it('gates sing-box MASQUE endpoints on includeUnsupportedProxy', function () {
+        const proxies = ProxyUtils.parse(
+            [
+                'Surge MASQUE = masque,masque.example.com,443,username=user,password=secret,sni=sni.example.com,server-cert-verify-name=sni.example.com,underlying-proxy=Upstream',
+                JSON.stringify({
+                    type: 'masque',
+                    name: 'MASQUE HTTP/2',
+                    server: 'masque.example.com',
+                    port: 443,
+                    network: 'h2',
+                    path: '/tunnel/{target}/{ipproto}/',
+                    headers: { 'X-Test': ['one', 'two'] },
+                    'advertise-routes': '192.0.2.0/24',
+                    system: false,
+                    _on_demand: false,
+                    _udp_nat_max: 0,
+                    _keep_alive_period: '30s',
+                    _initial_packet_size: 1350,
+                }),
+                'Upstream = http,upstream.example.com,8080',
+            ].join('\n'),
+        );
+        const opts = { 'include-unsupported-proxy': true };
+        const { endpoints, outbounds } = loadProducedJson(
+            'sing-box',
+            proxies,
+            opts,
+        );
+        expect(outbounds.map((proxy) => proxy.tag)).to.deep.equal(['Upstream']);
+        expect(endpoints).to.have.length(2);
+        expectSubset(endpoints[0], {
+            type: 'masque-client',
+            tag: 'Surge MASQUE',
+            server: 'masque.example.com',
+            server_port: 443,
+            username: 'user',
+            password: 'secret',
+            detour: 'Upstream',
+            tls: {
+                enabled: true,
+                server_name: 'sni.example.com',
+                insecure: false,
+            },
+        });
+        expect(endpoints[0].tls).to.not.have.property(
+            'certificate_server_name',
+        );
+        expectSubset(endpoints[1], {
+            type: 'masque-client',
+            tag: 'MASQUE HTTP/2',
+            version: 2,
+            path: '/tunnel/{target}/{ipproto}/',
+            headers: { 'X-Test': ['one', 'two'] },
+            advertise_routes: ['192.0.2.0/24'],
+            system: false,
+            on_demand: false,
+            udp_nat_max: 0,
+            keep_alive_period: '30s',
+        });
+        expect(endpoints[1]).to.not.have.property('initial_packet_size');
+        expect(
+            JSON.parse(
+                JSON.stringify(produceInternal('sing-box', proxies, opts)),
+            ),
+        ).to.deep.equal([...endpoints, ...outbounds]);
+
+        for (const disabled of [{}, { 'include-unsupported-proxy': false }]) {
+            const { result } = captureErrors(() =>
+                loadProducedJson('sing-box', proxies, disabled),
+            );
+            expect(result).to.deep.equal({ endpoints: [], outbounds });
+        }
+    });
+
+    it('uses the MASQUE HTTP version when exporting transport options', function () {
+        const proxies = [0, 1, 3].map((version) => ({
+            type: 'masque',
+            name: `MASQUE ${version}`,
+            server: 'masque.example.com',
+            port: 443,
+            _version: `${version}`,
+            _disable_version_fallback: true,
+            _idle_timeout: '1m',
+            _initial_packet_size: '1350',
+            _disable_path_mtu_discovery: false,
+            'client-fingerprint': 'chrome',
+        }));
+        const { endpoints } = loadProducedJson('sing-box', proxies, {
+            'include-unsupported-proxy': true,
+        });
+        expect(endpoints.map((endpoint) => endpoint.version)).to.deep.equal([
+            0, 1, 3,
+        ]);
+        for (const endpoint of [endpoints[0], endpoints[2]]) {
+            expectSubset(endpoint, {
+                disable_version_fallback: true,
+                idle_timeout: '1m',
+                initial_packet_size: 1350,
+                disable_path_mtu_discovery: false,
+            });
+            expect(endpoint.tls).to.not.have.property('utls');
+        }
+        expect(endpoints[1]).to.not.have.any.keys(
+            'idle_timeout',
+            'initial_packet_size',
+            'disable_path_mtu_discovery',
+        );
+        expect(endpoints[1].tls.utls).to.deep.equal({
+            enabled: true,
+            fingerprint: 'chrome',
+        });
+    });
+
+    it('skips MASQUE inputs incompatible with sing-box CONNECT-IP', function () {
+        const proxy = {
+            type: 'masque',
+            name: 'MASQUE',
+            server: 'masque.example.com',
+            port: 443,
+        };
+        const proxies = [
+            { ...proxy, network: 'h3-l4proxy' },
+            {
+                ...proxy,
+                'private-key': 'example-key',
+                'public-key': 'example-key',
+            },
+            { ...proxy, 'keystore-client-cert': 'existing-entry' },
+            {
+                ...proxy,
+                sni: 'sni.example.com',
+                'name-cert-verify': 'verify.example.com',
+            },
+            { ...proxy, _version: '4' },
+            { ...proxy, port: '443x' },
+        ];
+        const { result, errors } = captureErrors(() =>
+            loadProducedJson('sing-box', proxies, {
+                'include-unsupported-proxy': true,
+            }),
+        );
+        expect(result).to.deep.equal({ endpoints: [], outbounds: [] });
+        expect(errors).to.have.length(proxies.length);
+    });
+
     it('emits Tailscale endpoint fields for sing-box exports', function () {
         const output = loadProducedJson('sing-box', {
             type: 'tailscale',
