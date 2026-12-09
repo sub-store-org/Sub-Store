@@ -19,14 +19,14 @@ function withStatus(error, statusCode) {
     return error;
 }
 
-function noFlowError(name) {
+function noFlowError(name, statusCode) {
     return withStatus(
         new RequestInvalidError(
             'NO_FLOW_INFO',
             'N/A',
             `Subscription ${name}: noFlow`,
         ),
-        400,
+        statusCode,
     );
 }
 
@@ -183,7 +183,7 @@ export async function fetchFlowInfo(name, { url, noFlow } = {}) {
             404,
         );
     }
-    if (noFlow || sub.noFlow) throw noFlowError(name);
+    if (noFlow || sub.noFlow) throw noFlowError(name, 400);
     if (
         sub.source === 'local' &&
         !['localFirst', 'remoteFirst'].includes(sub.mergeSources)

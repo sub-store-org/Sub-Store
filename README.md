@@ -110,6 +110,8 @@ Loon:
 generic script-path=https://github.com/sub-store-org/Sub-Store/releases/latest/download/flow-info.min.js, tag=SubStoreFlow, timeout=30, argument=[sub=sub1,sub2]
 ```
 
+Flow requests use the existing Sub-Store `backendRequestConcurrency` and `defaultTimeout` settings.
+
 Arguments are joined by `&` (values may be URL-encoded), or passed as a JSON object:
 
 | Argument | Default | Description |
@@ -124,8 +126,6 @@ Arguments are joined by `&` (values may be URL-encoded), or passed as a JSON obj
 | `separator` | `\n` | Line separator |
 | `empty` | `没有可显示的订阅` | Content when nothing is shown |
 | `dateFormat` | `YYYY-MM-DD` | Tokens: `YYYY` `MM` `DD` `HH` `mm` `ss` |
-| `concurrency` | `3` | Subscriptions fetched at the same time (1-10) |
-| `timeout` | | Timeout of a single subscription, in seconds |
 | `icon`, `iconColor`, `style` | | Surge / Egern (same output as Surge) |
 | `icon`, `backgroundColor`, `url` | | Stash only |
 

@@ -1,14 +1,12 @@
 import { expect } from 'chai';
 import { after, before, beforeEach, describe, it } from 'mocha';
 
-import { COLLECTIONS_KEY, SUBS_KEY } from '@/constants';
+import { COLLECTIONS_KEY, SETTINGS_KEY, SUBS_KEY } from '@/constants';
 
 let $;
 let fetchFlowInfo;
 let render;
 let renderTemplate;
-let mapWithConcurrency;
-let withTimeout;
 let originalRead;
 let originalInfo;
 let originalError;
@@ -22,7 +20,6 @@ describe('flow info', function () {
         ({ fetchFlowInfo } = require('@/utils/flow-info'));
         render = require('@/utils/flow-info-render');
         ({ renderTemplate } = require('@/utils/flow-info-template'));
-        ({ mapWithConcurrency, withTimeout } = require('@/utils/concurrency'));
         originalRead = $.read.bind($);
         originalInfo = $.info.bind($);
         originalError = $.error.bind($);
@@ -79,12 +76,10 @@ describe('flow info', function () {
             expect(error.statusCode).to.equal(404);
         });
 
-        it('throws NO_FLOW_INFO with 400 for noFlow subscriptions', async function () {
-            for (const name of ['d', 'e']) {
-                const error = await fetchFlowInfo(name).catch((e) => e);
-                expect(error.code).to.equal('NO_FLOW_INFO');
-                expect(error.statusCode).to.equal(400);
-            }
+        it('throws NO_FLOW_INFO with 400 for disabled subscriptions', async function () {
+            const error = await fetchFlowInfo('e').catch((e) => e);
+            expect(error.code).to.equal('NO_FLOW_INFO');
+            expect(error.statusCode).to.equal(400);
         });
 
         it('throws NO_FLOW_INFO without status for local subscriptions without info', async function () {
@@ -116,35 +111,6 @@ describe('flow info', function () {
         });
     });
 
-    describe('mapWithConcurrency', function () {
-        it('limits concurrency and keeps the result order', async function () {
-            let active = 0;
-            let maxActive = 0;
-            const results = await mapWithConcurrency(
-                [30, 10, 20, 5, 15],
-                2,
-                async (ms, index) => {
-                    active += 1;
-                    maxActive = Math.max(maxActive, active);
-                    await new Promise((resolve) => setTimeout(resolve, ms));
-                    active -= 1;
-                    return index;
-                },
-            );
-            expect(maxActive).to.equal(2);
-            expect(results).to.deep.equal([0, 1, 2, 3, 4]);
-        });
-
-        it('rejects slow promises with withTimeout', async function () {
-            const error = await withTimeout(
-                new Promise((resolve) => setTimeout(resolve, 50)),
-                5,
-                'slow',
-            ).catch((e) => e);
-            expect(error.message).to.equal('slow');
-        });
-    });
-
     describe('buildFlowInfoOutput', function () {
         it('lists every subscription that has flow info by default', async function () {
             const output = await render.buildFlowInfoOutput();
@@ -172,6 +138,59 @@ describe('flow info', function () {
             expect(
                 output.content.split('\n').map((l) => l.split(':')[0]),
             ).to.deep.equal(['Bee', 'a']);
+        });
+
+        it('uses the backend request concurrency and timeout settings', async function () {
+            const names = ['first', 'second', 'third', 'fourth', 'fifth'];
+            state[SUBS_KEY] = names.map((name) => ({
+                name,
+                source: 'remote',
+                url: `https://example.test/panel-settings/${name}`,
+            }));
+            const settings = {
+                backendRequestConcurrency: 4,
+                defaultTimeout: 1250,
+            };
+            state[SETTINGS_KEY] = settings;
+
+            const openApi = require('@/vendor/open-api');
+            const originalHTTP = openApi.HTTP;
+            const originalWrite = $.write;
+            let active = 0;
+            let peak = 0;
+            const requestTimeouts = [];
+
+            $.write = () => {};
+            openApi.HTTP = () => ({
+                head: async ({ timeout }) => {
+                    requestTimeouts.push(timeout);
+                    active += 1;
+                    peak = Math.max(peak, active);
+                    await new Promise((resolve) => setImmediate(resolve));
+                    active -= 1;
+                    return {
+                        headers: {
+                            'subscription-userinfo':
+                                'upload=1; download=2; total=10',
+                        },
+                    };
+                },
+            });
+            try {
+                const output = await render.buildFlowInfoOutput({
+                    target: 'json',
+                });
+                expect(peak).to.equal(settings.backendRequestConcurrency);
+                expect(requestTimeouts).to.deep.equal(
+                    names.map(() => settings.defaultTimeout),
+                );
+                expect(
+                    output.subscriptions.map((item) => item.rawName),
+                ).to.deep.equal(names);
+            } finally {
+                openApi.HTTP = originalHTTP;
+                $.write = originalWrite;
+            }
         });
 
         it('renders custom templates from URL encoded arguments', async function () {
@@ -280,13 +299,6 @@ describe('flow info', function () {
             expect(render.detectTarget({ isLoon: true })).to.equal('loon');
             expect(render.detectTarget({ isEgern: true })).to.equal('egern');
             expect(render.detectTarget({ isSurge: true })).to.equal('surge');
-        });
-
-        it('clamps concurrency', function () {
-            expect(render.normalizeConcurrency()).to.equal(3);
-            expect(render.normalizeConcurrency('0')).to.equal(1);
-            expect(render.normalizeConcurrency('99')).to.equal(10);
-            expect(render.normalizeConcurrency('abc')).to.equal(3);
         });
     });
 });

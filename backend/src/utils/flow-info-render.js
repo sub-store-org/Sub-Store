@@ -4,12 +4,9 @@ import { ENV } from '@/vendor/open-api';
 import { findByName } from '@/utils/database';
 import { flowTransfer } from '@/utils/flow';
 import { fetchFlowInfo } from '@/utils/flow-info';
-import { mapWithConcurrency, withTimeout } from '@/utils/concurrency';
 import { renderTemplate, formatDate } from '@/utils/flow-info-template';
 
 export const TARGETS = ['surge', 'stash', 'loon', 'egern', 'json'];
-export const DEFAULT_CONCURRENCY = 3;
-export const MAX_CONCURRENCY = 10;
 
 export const PRESETS = {
     default: {
@@ -73,14 +70,6 @@ function parseNames(value) {
         .filter((i) => i.length > 0);
 }
 
-export function normalizeConcurrency(value) {
-    const parsed = Number(value);
-    if (value == null || value === '' || !Number.isInteger(parsed)) {
-        return DEFAULT_CONCURRENCY;
-    }
-    return Math.min(Math.max(parsed, 1), MAX_CONCURRENCY);
-}
-
 export function detectTarget(env = ENV()) {
     if (env.isStash) return 'stash';
     if (env.isLoon) return 'loon';
@@ -98,8 +87,6 @@ function resolveOptions(arg) {
             Object.entries(arg).filter(([, v]) => v != null && v !== ''),
         ),
         target: TARGETS.includes(target) ? target : detectTarget(),
-        concurrency: normalizeConcurrency(arg.concurrency),
-        timeout: Number(arg.timeout) > 0 ? Number(arg.timeout) * 1000 : 0,
     };
 }
 
@@ -176,23 +163,17 @@ function resolveSubscriptionNames(subNames, colNames, allSubs) {
 /**
  * 收集订阅流量信息, 返回 [{ name, displayName, flow?, error? }], 顺序与输入一致.
  */
-export async function collectFlowInfo(names, { concurrency, timeout } = {}) {
+export async function collectFlowInfo(names) {
     const allSubs = $.read(SUBS_KEY) || [];
-    return mapWithConcurrency(
-        names,
-        normalizeConcurrency(concurrency),
-        async (name) => {
+    return Promise.all(
+        Array.from(names, async (name) => {
             const sub = findByName(allSubs, name) || {};
             const item = {
                 name,
                 displayName: sub.displayName || sub['display-name'] || name,
             };
             try {
-                item.flow = await withTimeout(
-                    fetchFlowInfo(name),
-                    timeout,
-                    `获取流量信息超时`,
-                );
+                item.flow = await fetchFlowInfo(name);
             } catch (error) {
                 item.error = error;
                 $.error(
@@ -200,7 +181,7 @@ export async function collectFlowInfo(names, { concurrency, timeout } = {}) {
                 );
             }
             return item;
-        },
+        }),
     );
 }
 
@@ -258,7 +239,7 @@ export async function buildFlowInfoOutput(rawArgument) {
 
     const allSubs = $.read(SUBS_KEY) || [];
     const names = resolveSubscriptionNames(subNames, colNames, allSubs);
-    const items = await collectFlowInfo(names, options);
+    const items = await collectFlowInfo(names);
 
     // 未显式指定订阅时, 只展示有流量信息的订阅
     const visible = explicit ? items : items.filter((item) => item.flow);
