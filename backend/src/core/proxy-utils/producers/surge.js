@@ -912,6 +912,15 @@ ${keyField} = ${keyValue}`);
     if (listenPort == null && allowPeerAccess != null) {
         result.append(`\nallow-peer-access = ${allowPeerAccess}`);
     }
+    const peerPassthroughPorts = proxy['peer-passthrough-ports'];
+    const peerPassthroughPortsValue = Array.isArray(peerPassthroughPorts)
+        ? peerPassthroughPorts.join(', ')
+        : peerPassthroughPorts;
+    if (isNotBlank(peerPassthroughPortsValue)) {
+        result.append(
+            `\npeer-passthrough-ports = ${peerPassthroughPortsValue}`,
+        );
+    }
     result.appendIfPresent(`\nlisten-port = ${listenPort}`, 'listen-port');
 
     const singlePeerDefaults = peers.length === 1 ? proxy : {};
