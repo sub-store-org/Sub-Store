@@ -5850,6 +5850,106 @@ ${node(
         ).to.deep.equal(['172.16.0.0/16']);
     });
 
+    it('exports Mihomo WARP MASQUE to sing-box endpoints only when opted in', function () {
+        const [h3, entry] = ProxyUtils.parse(`proxies:
+  - name: WARP H3
+    type: masque
+    server: 192.0.2.1
+    port: "443"
+    ip: 172.16.0.2
+    ipv6: fd00::2/64
+    private-key: test-private-key
+    public-key: test-public-key
+    skip-cert-verify: "false"
+    sni: warp.example.com
+    name-cert-verify: ignored.example.com
+    uri: https://edge.example.com:443/a%2Fb?k=1&k=2
+    mtu: "1280"
+    congestion-controller: bbr_meta_v2
+    ip-stack:
+      mode: mips
+      congestion-controller: cubic
+    dialer-proxy: Entry
+    tfo: true
+  - name: Entry
+    type: socks5
+    server: entry.example.com
+    port: 1080`);
+        const h2 = {
+            ...h3,
+            name: 'WARP H2',
+            network: 'h2',
+            ip: '172.16.0.3/24',
+            ipv6: undefined,
+            uri: 'https://[2001:db8::1]:8443/ignored?a=b',
+            'skip-cert-verify': true,
+        };
+        const proxies = [
+            h3,
+            h2,
+            { ...h3, name: 'WARP L4', network: 'h3-l4proxy' },
+            { ...h3, name: 'WARP Missing Pin', 'public-key': undefined },
+            { ...h3, name: 'Surge MASQUE', type: 'masque-surge' },
+            entry,
+        ];
+
+        for (const opts of [{}, { 'include-unsupported-proxy': false }]) {
+            const output = loadProducedJson('sing-box', proxies, opts);
+            expect(output.endpoints).to.be.empty;
+            expect(output.outbounds.map(({ tag }) => tag)).to.deep.equal([
+                'Entry',
+            ]);
+        }
+
+        const opts = { 'include-unsupported-proxy': true };
+        const { outbounds, endpoints } = loadProducedJson(
+            'sing-box',
+            proxies,
+            opts,
+        );
+        expect(outbounds.map(({ tag }) => tag)).to.deep.equal(['Entry']);
+        expect(endpoints).to.have.length(2);
+        expect(endpoints[0]).to.deep.equal({
+            type: 'masque-client',
+            tag: 'WARP H3',
+            server: '192.0.2.1',
+            server_port: 443,
+            address: ['172.16.0.2/32', 'fd00::2/64'],
+            mtu: 1280,
+            warp: {
+                enabled: true,
+                private_key: 'test-private-key',
+                peer_public_key: 'test-public-key',
+            },
+            tls: {
+                enabled: true,
+                server_name: 'warp.example.com',
+                insecure: false,
+            },
+            headers: { Host: 'edge.example.com:443' },
+            path: '/a%2Fb?k=1&k=2',
+            h3_congestion_control: 'bbr',
+            tcp_congestion_control: 'cubic',
+            detour: 'Entry',
+            tcp_fast_open: true,
+        });
+        expectSubset(endpoints[1], {
+            ...endpoints[0],
+            tag: 'WARP H2',
+            version: 2,
+            address: ['172.16.0.3/24'],
+            warp: { enabled: true, private_key: 'test-private-key' },
+            tls: {
+                enabled: true,
+                server_name: 'warp.example.com',
+                insecure: true,
+            },
+            headers: { Host: '[2001:db8::1]:8443' },
+            path: undefined,
+            h3_congestion_control: undefined,
+        });
+    });
+
     it('emits Tailscale endpoint fields for sing-box exports', function () {
         const output = loadProducedJson('sing-box', {
             type: 'tailscale',

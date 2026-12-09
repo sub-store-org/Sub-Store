@@ -1277,6 +1277,119 @@ const tailscaleParser = (proxy = {}) => {
     return parsedProxy;
 };
 
+const masqueParser = (proxy) => {
+    const network = `${proxy.network ?? ''}`.trim().toLowerCase();
+    if (!['', 'h2', 'h3', 'quic'].includes(network)) {
+        throw new Error(
+            `Platform sing-box does not support MASQUE network: ${proxy.network}`,
+        );
+    }
+    const version = { h2: 2, h3: 3, quic: 3 }[network];
+    const serverPort = parseSafeIntegerValue(`${proxy.port}`.trim());
+    const mtu = parseSafeIntegerValue(`${proxy.mtu ?? 0}`.trim());
+    if (
+        !proxy.server ||
+        !serverPort ||
+        serverPort > 65535 ||
+        mtu == null ||
+        mtu > 0xffffffff
+    ) {
+        throw new Error(
+            `Invalid MASQUE server, port or MTU for proxy ${proxy.name}`,
+        );
+    }
+
+    const address = ['ipv4', 'ipv6']
+        .map((family) => getWireGuardAddressWithCIDR(proxy, family))
+        .filter(Boolean);
+    const privateKey = proxy['private-key']?.trim();
+    const publicKey = proxy['public-key']?.trim();
+    const skipCertVerify = proxy['skip-cert-verify'];
+    const insecure = Number.isInteger(skipCertVerify)
+        ? skipCertVerify !== 0
+        : /^(?:true|t|1)$/i.test(`${skipCertVerify ?? ''}`.trim());
+    if (!address.length || !privateKey || (!insecure && !publicKey)) {
+        throw new Error(
+            `Missing MASQUE address or key for proxy ${proxy.name}`,
+        );
+    }
+
+    const parsedProxy = {
+        type: 'masque-client',
+        tag: proxy.name,
+        server: proxy.server,
+        server_port: serverPort,
+        version,
+        address,
+        mtu: mtu || undefined,
+        warp: {
+            enabled: true,
+            private_key: privateKey,
+            peer_public_key: insecure ? undefined : publicKey,
+        },
+        tls: {
+            enabled: true,
+            server_name: proxy.sni?.trim() || undefined,
+            insecure,
+        },
+        bind_interface: proxy['interface-name'],
+        routing_mark: proxy['routing-mark'],
+        tcp_multi_path: proxy.mptcp ? true : undefined,
+    };
+    const uri = proxy.uri?.trim();
+    if (uri) {
+        const [, host, port, path = ''] =
+            /^https:\/\/(\[[\da-f:.]+\]|[\w.-]+)(?::(\d+))?([/?][^#{}\s\\]*)?$/i.exec(
+                uri,
+            ) ?? [];
+        if (
+            !host ||
+            (port && (+port === 0 || +port > 65535)) ||
+            /%(?![\da-f]{2})/i.test(path)
+        ) {
+            throw new Error(`Invalid MASQUE URI for proxy ${proxy.name}`);
+        }
+
+        const authority = port ? `${host}:${port}` : host;
+        if (authority.toLowerCase() !== 'cloudflareaccess.com') {
+            parsedProxy.headers = { Host: authority };
+        }
+        if (version !== 2 && path && path !== '/') {
+            parsedProxy.path = path.startsWith('?') ? `/${path}` : path;
+        }
+    }
+
+    const quicCongestion = `${proxy['congestion-controller'] ?? ''}`
+        .trim()
+        .toLowerCase();
+    if (version !== 2) {
+        if (['cubic', 'new_reno'].includes(quicCongestion)) {
+            parsedProxy.h3_congestion_control = quicCongestion;
+        } else if (
+            ['bbr', 'bbr_meta_v1', 'bbr_meta_v2'].includes(quicCongestion)
+        ) {
+            parsedProxy.h3_congestion_control = 'bbr';
+        }
+    }
+    const ipStack = proxy['ip-stack'];
+    const stackMode = `${ipStack?.mode ?? ''}`.trim().toLowerCase();
+    const tcpCongestion = `${ipStack?.['congestion-controller'] ?? ''}`
+        .trim()
+        .toLowerCase();
+    if (
+        ['', 'auto', 'mips'].includes(stackMode) &&
+        ['reno', 'cubic', 'bbr'].includes(tcpCongestion)
+    ) {
+        parsedProxy.tcp_congestion_control = tcpCongestion;
+    }
+
+    detourParser(proxy, parsedProxy);
+    tfoParser(proxy, parsedProxy);
+    ipVersionParser(proxy, parsedProxy);
+    domainResolverParser(proxy, parsedProxy);
+    return parsedProxy;
+};
+
 const wireguardParser = (proxy = {}) => {
     const address = ['ipv4', 'ipv6']
         .map((family) => getWireGuardAddressWithCIDR(proxy, family))
@@ -1661,6 +1774,14 @@ export default function singbox_Producer() {
                         case 'wireguard':
                             list.push(wireguardParser(proxy));
                             break;
+                        case 'masque':
+                            if (!opts['include-unsupported-proxy']) {
+                                throw new Error(
+                                    `Platform sing-box does not support proxy type: ${proxy.type}`,
+                                );
+                            }
+                            list.push(masqueParser(proxy));
+                            break;
                         case 'anytls':
                             list.push(
                                 anytlsParser(
@@ -1689,7 +1810,10 @@ export default function singbox_Producer() {
                     ) {
                         for (let i = listStart; i < list.length; i++) {
                             const outbound = list[i];
-                            if (outbound.tls)
+                            if (
+                                outbound.tls &&
+                                outbound.type !== 'masque-client'
+                            )
                                 outbound.tls.certificate_server_name =
                                     proxy['name-cert-verify'];
                         }
@@ -1705,7 +1829,11 @@ export default function singbox_Producer() {
 
         const categorized = list.reduce(
             (result, item) => {
-                if (['wireguard', 'tailscale'].includes(item.type)) {
+                if (
+                    ['wireguard', 'tailscale', 'masque-client'].includes(
+                        item.type,
+                    )
+                ) {
                     result.endpoints.push(item);
                 } else {
                     result.outbounds.push(item);
