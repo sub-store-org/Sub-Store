@@ -788,7 +788,7 @@ describe('download routes', function () {
         );
     });
 
-    it('gates Egern XHTTP and HTTPUpgrade on includeUnsupportedProxy', async function () {
+    it('emits Egern XHTTP and HTTPUpgrade by default', async function () {
         state[SUBS_KEY][0].content = [
             VLESS_WS,
             VLESS_XHTTP,
@@ -800,28 +800,29 @@ describe('download routes', function () {
                 .filter((line) => line.startsWith('  - '))
                 .map((line) => JSON.parse(line.slice(4)).vless.name);
         const headers = { 'user-agent': 'egern/2.22.0 (iOS 26.1; Build/802)' };
-        const options = { includeUnsupportedProxy: 'true' };
 
         for (const request of [
             requestDownloadSubscription,
             requestDownloadCollection,
         ]) {
             const standard = await request({}, headers);
-            expect(names(standard.sent)).to.deep.equal(['VLESS WS']);
-
-            const enabled = await request(options, headers);
-            expect(names(enabled.sent)).to.deep.equal([
+            expect(names(standard.sent)).to.deep.equal([
                 'VLESS WS',
                 'VLESS XHTTP',
                 'VLESS HTTPUpgrade',
             ]);
-            expect(enabled.sent).to.include('"xhttp":{"path":"/xhttp"');
-            expect(enabled.sent).to.include(
+            expect(standard.sent).to.include('"xhttp":{"path":"/xhttp"');
+            expect(standard.sent).to.include(
                 '"http_upgrade_tls":{"path":"/upgrade"',
             );
 
-            const manual = await request({ target: 'Egern', ...options });
-            expect(manual.sent).to.equal(enabled.sent);
+            const manual = await request({ target: 'Egern' });
+            expect(manual.sent).to.equal(standard.sent);
+            const enabled = await request(
+                { includeUnsupportedProxy: 'true' },
+                headers,
+            );
+            expect(enabled.sent).to.equal(standard.sent);
         }
     });
 

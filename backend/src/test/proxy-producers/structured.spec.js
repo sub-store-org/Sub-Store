@@ -36,8 +36,6 @@ function captureErrors(fn) {
     }
 }
 
-const EGERN_OPT_IN = { 'include-unsupported-proxy': true };
-
 describe('Proxy structured producers', function () {
     it('filters unsupported Clash proxies by default and normalizes vmess ws early data', function () {
         const proxies = [
@@ -3432,9 +3430,9 @@ describe('Proxy structured producers', function () {
         }));
 
         const { result: internal, warnings } = captureWarns(() =>
-            produceInternal('Egern', proxies, EGERN_OPT_IN),
+            produceInternal('Egern', proxies),
         );
-        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
+        const external = loadProducedYaml('Egern', proxies);
 
         expect(warnings.join('\n')).to.include('up fast');
         for (const output of [internal, external.proxies]) {
@@ -3454,7 +3452,7 @@ describe('Proxy structured producers', function () {
         }
     });
 
-    it('emits Egern Snell versions 1 through 5', function () {
+    it('emits Egern Snell versions 1 through 5 with HTTP obfs', function () {
         const proxies = [1, 2, 3, 4, 5, 6, '4x'].map((version) => ({
             type: 'snell',
             name: `Egern Snell ${version}`,
@@ -3790,12 +3788,14 @@ describe('Proxy structured producers', function () {
                 'udp-port': 8443,
             }),
             snell('Egern Snell 6 Default', { version: 6 }),
+            snell('Egern Snell 7', { version: 7 }),
             snell('Egern Snell 6 Obfs', { version: 6, ...obfs('http') }),
             snell('Egern Snell 6 Bad Mode', { version: 6, mode: 'fast' }),
             snell('Egern Snell 4 TLS', { version: 4, ...obfs('tls') }),
             snell('Egern Snell 3 TLS', { version: 3, ...obfs('tls') }),
             snell('Egern Snell 4 HTTP', {
                 version: 4,
+                'udp-port': 8443,
                 ...obfs('http', '/obfs'),
             }),
             snell('Egern Snell 1 AES', {
@@ -3810,8 +3810,8 @@ describe('Proxy structured producers', function () {
         const getProxy = (items, name) =>
             items.find((item) => item.snell?.name === name)?.snell;
 
-        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
-        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
+        const internal = produceInternal('Egern', proxies);
+        const external = loadProducedYaml('Egern', proxies);
 
         for (const output of [internal, external.proxies]) {
             expect(output.map((item) => item.snell.name)).to.deep.equal([
@@ -3841,6 +3841,7 @@ describe('Proxy structured producers', function () {
                 obfs: 'http',
                 obfs_host: 'obfs.example.com',
                 obfs_uri: '/obfs',
+                udp_port: 8443,
             });
             const v1 = getProxy(output, 'Egern Snell 1 AES');
             expect(v1).to.have.property('aes', true);
@@ -3927,8 +3928,8 @@ describe('Proxy structured producers', function () {
         const getProxy = (items, type, name) =>
             items.find((item) => item[type]?.name === name)?.[type];
 
-        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
-        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
+        const internal = produceInternal('Egern', proxies);
+        const external = loadProducedYaml('Egern', proxies);
 
         for (const output of [internal, external.proxies]) {
             expect(output).to.have.length(4);
@@ -4073,8 +4074,8 @@ describe('Proxy structured producers', function () {
             items.find((item) => item[type]?.name === name)?.[type]?.transport
                 ?.xhttp;
 
-        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
-        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
+        const internal = produceInternal('Egern', proxies);
+        const external = loadProducedYaml('Egern', proxies);
 
         for (const output of [internal, external.proxies]) {
             // 写明 HTTP/1.1 的 stream-up 与未知 mode 丢弃
@@ -4228,8 +4229,8 @@ describe('Proxy structured producers', function () {
             items.find((item) => item.vless?.name === name)?.vless?.transport
                 ?.xhttp;
 
-        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
-        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
+        const internal = produceInternal('Egern', proxies);
+        const external = loadProducedYaml('Egern', proxies);
 
         for (const output of [internal, external.proxies]) {
             expect(output.map((item) => item.vless.name)).to.deep.equal([
@@ -4332,8 +4333,8 @@ describe('Proxy structured producers', function () {
         const getProxy = (items, name) =>
             items.find((item) => item.vless?.name === name)?.vless;
 
-        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
-        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
+        const internal = produceInternal('Egern', proxies);
+        const external = loadProducedYaml('Egern', proxies);
 
         for (const output of [internal, external.proxies]) {
             expect(output).to.have.length(3);
@@ -4352,138 +4353,6 @@ describe('Proxy structured producers', function () {
                 transport: { tls: { sni: 'sni.example.com' } },
             });
             expect(vision).to.not.have.property('encryption');
-        }
-    });
-
-    it('emits Egern 2.22.0 additions only with include-unsupported-proxy', function () {
-        const key = 'ptjHQxBQxTJ9MWr2cd5qWIflBSACHOevTauCQwa_71U';
-        const proxies = [
-            {
-                type: 'vless',
-                name: 'XHTTP',
-                server: 'vless.example.com',
-                port: 443,
-                uuid: UUID,
-                tls: true,
-                network: 'xhttp',
-                'xhttp-opts': { path: '/xhttp' },
-            },
-            {
-                type: 'vmess',
-                name: 'HTTPUpgrade',
-                server: 'vmess.example.com',
-                port: 80,
-                uuid: UUID,
-                cipher: 'auto',
-                network: 'ws',
-                'ws-opts': { path: '/hu', 'v2ray-http-upgrade': true },
-            },
-            {
-                type: 'trojan',
-                name: 'Trojan HTTPUpgrade',
-                server: 'trojan.example.com',
-                port: 443,
-                password: 'secret',
-                network: 'ws',
-                'ws-opts': { path: '/hu', 'v2ray-http-upgrade': true },
-            },
-            {
-                type: 'vless',
-                name: 'Encryption',
-                server: 'vless.example.com',
-                port: 443,
-                uuid: UUID,
-                encryption: `mlkem768x25519plus.native.0rtt.${key}`,
-            },
-            {
-                type: 'vless',
-                name: 'Vision udp443',
-                server: 'vless.example.com',
-                port: 443,
-                uuid: UUID,
-                tls: true,
-                flow: 'xtls-rprx-vision-udp443',
-            },
-            {
-                type: 'snell',
-                name: 'Snell v6',
-                server: 'snell.example.com',
-                port: 44046,
-                psk: 'secret-psk-123',
-                version: 6,
-            },
-            {
-                type: 'snell',
-                name: 'Snell v4',
-                server: 'snell.example.com',
-                port: 44046,
-                psk: 'secret',
-                version: 4,
-                udp: true,
-                'udp-port': 8443,
-                'obfs-opts': {
-                    mode: 'http',
-                    host: 'obfs.example.com',
-                    path: '/obfs',
-                },
-            },
-            {
-                type: 'hysteria2',
-                name: 'Hysteria2',
-                server: 'hy2.example.com',
-                port: 443,
-                password: 'secret',
-                up: '30 Mbps',
-                down: '100 Mbps',
-            },
-            {
-                type: 'vless',
-                name: 'WS',
-                server: 'vless.example.com',
-                port: 443,
-                uuid: UUID,
-                tls: true,
-                network: 'ws',
-                'ws-opts': { path: '/ws' },
-            },
-        ];
-        const nodes = (output) => output.map((item) => Object.values(item)[0]);
-        const getProxy = (output, name) =>
-            nodes(output).find((proxy) => proxy.name === name);
-        const produce = (opts) => [
-            produceInternal('Egern', proxies, opts),
-            loadProducedYaml('Egern', proxies, opts).proxies,
-        ];
-
-        for (const output of produce({})) {
-            expect(nodes(output).map((proxy) => proxy.name)).to.deep.equal([
-                'Snell v4',
-                'Hysteria2',
-                'WS',
-            ]);
-            const snell = getProxy(output, 'Snell v4');
-            expect(snell).to.not.have.property('obfs_uri');
-            expect(snell).to.not.have.property('udp_port');
-            const hysteria2 = getProxy(output, 'Hysteria2');
-            expect(hysteria2).to.have.property('bandwidth', 30);
-            expect(hysteria2).to.not.have.property('bandwidth_up');
-            expect(hysteria2).to.not.have.property('bandwidth_down');
-        }
-
-        for (const output of produce(EGERN_OPT_IN)) {
-            expect(nodes(output).map((proxy) => proxy.name)).to.deep.equal(
-                proxies.map((proxy) => proxy.name),
-            );
-            expectSubset(getProxy(output, 'Snell v4'), {
-                obfs_uri: '/obfs',
-                udp_port: 8443,
-            });
-            const hysteria2 = getProxy(output, 'Hysteria2');
-            expectSubset(hysteria2, {
-                bandwidth_up: 30,
-                bandwidth_down: 100,
-            });
-            expect(hysteria2).to.not.have.property('bandwidth');
         }
     });
 
@@ -4552,8 +4421,8 @@ ${node(
         const download = (output, name) =>
             getProxy(output, name).transport.xhttp.extra.download_settings;
 
-        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
-        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
+        const internal = produceInternal('Egern', proxies);
+        const external = loadProducedYaml('Egern', proxies);
 
         for (const output of [internal, external.proxies]) {
             expect(output).to.have.length(5);
@@ -4610,8 +4479,8 @@ ${node(
         port: 8443
 `);
         for (const output of [
-            produceInternal('Egern', proxies, EGERN_OPT_IN),
-            loadProducedYaml('Egern', proxies, EGERN_OPT_IN).proxies,
+            produceInternal('Egern', proxies),
+            loadProducedYaml('Egern', proxies).proxies,
         ]) {
             // 与 Egern 自己导入 Clash 时相同：下行没写的 TLS、SNI、path 沿用节点本身的
             expect(
@@ -4672,8 +4541,8 @@ ${node(
 
         // 当成普通 TLS 输出会被 REALITY 服务端转给伪装站点，与 Egern 自己导入时一样丢弃
         for (const output of [
-            produceInternal('Egern', proxies, EGERN_OPT_IN),
-            loadProducedYaml('Egern', proxies, EGERN_OPT_IN).proxies,
+            produceInternal('Egern', proxies),
+            loadProducedYaml('Egern', proxies).proxies,
         ]) {
             expect(
                 output.map((item) => Object.values(item)[0].name),
@@ -4686,8 +4555,8 @@ ${node(
             'Snell v6 = snell, snell.example.com, 44046, psk=secret-psk-12345, version=6, mode=unshaped, udp-port=8443, udp-relay=true',
         );
         for (const output of [
-            produceInternal('Egern', snell, EGERN_OPT_IN),
-            loadProducedYaml('Egern', snell, EGERN_OPT_IN).proxies,
+            produceInternal('Egern', snell),
+            loadProducedYaml('Egern', snell).proxies,
         ]) {
             expectSubset(output[0], {
                 snell: {
@@ -4715,8 +4584,8 @@ ${node(
         // Xray 的 scMinPostsIntervalMs 可以从 0 或负数起（-1 即不限速）。Sub-Store 的解析器把
         // 这样的值留在 _extra_unsupported 里，与 Egern 自己导入时一样照用
         for (const output of [
-            produceInternal('Egern', proxies, EGERN_OPT_IN),
-            loadProducedYaml('Egern', proxies, EGERN_OPT_IN).proxies,
+            produceInternal('Egern', proxies),
+            loadProducedYaml('Egern', proxies).proxies,
         ]) {
             const xhttp = Object.fromEntries(
                 output.map(({ vless }) => [vless.name, vless.transport.xhttp]),
@@ -4781,8 +4650,8 @@ ${node(
             )[0].transport.xhttp;
 
         for (const output of [
-            produceInternal('Egern', proxies, EGERN_OPT_IN),
-            loadProducedYaml('Egern', proxies, EGERN_OPT_IN).proxies,
+            produceInternal('Egern', proxies),
+            loadProducedYaml('Egern', proxies).proxies,
         ]) {
             // mihomo 与 Egern 自己导入 Clash 时，明文只有 alpn 恰为 http/1.1 才走 HTTP/1.1，
             // 其余走 h2c，下行也是
