@@ -334,11 +334,203 @@ describe('download routes', function () {
         expect(res.sent.error.code).to.equal('NO_FLOW_INFO');
     });
 
+    it('reads subUserinfo from an internal file for a local subscription', async function () {
+        const usage =
+            'upload=1024; download=10240; total=102400; expire=4115721600';
+        state[FILES_KEY] = [{ name: 'a', source: 'local', content: usage }];
+        state[SUBS_KEY][0].subUserinfo = '/api/file/a';
+        state[COLLECTIONS_KEY][0].firstSubFlow = true;
+
+        const res = await requestSubscriptionFlow({});
+        expect(res.statusCode).to.equal(200);
+        expect(res.sent.data.usage).to.deep.equal({
+            upload: 1024,
+            download: 10240,
+        });
+        expect(res.sent.data.total).to.equal(102400);
+        expect(res.sent.data.expires).to.equal(4115721600);
+
+        for (const request of [
+            requestDownloadSubscription,
+            requestDownloadCollection,
+        ]) {
+            const download = await request({ target: 'JSON' });
+            expect(download.headers['subscription-userinfo']).to.equal(usage);
+        }
+    });
+
+    for (const [target, request] of [
+        ['subscription', requestDownloadSubscription],
+        ['collection', requestDownloadCollection],
+    ]) {
+        it(`respects URL #noFlow for an internal usage file on ${target} downloads`, async function () {
+            state[SUBS_KEY][0] = {
+                name: 'local-vless',
+                source: 'remote',
+                url: '/api/file/nodes#noFlow',
+                subUserinfo: '/api/file/usage',
+            };
+            state[COLLECTIONS_KEY][0].firstSubFlow = true;
+            state[FILES_KEY] = [
+                { name: 'nodes', source: 'local', content: VLESS_WS },
+                {
+                    name: 'usage',
+                    source: 'local',
+                    content:
+                        'upload=1; download=2; total=10; plan_name=Pro; app_url=https://example.test',
+                },
+            ];
+
+            const res = await request({ target: 'JSON' });
+            expect(res.statusCode).to.equal(200);
+            expect(res.headers).not.to.have.property('subscription-userinfo');
+            expect(res.headers).not.to.have.property('plan-name');
+            expect(res.headers).not.to.have.property('profile-web-page-url');
+        });
+    }
+
+    it('keeps collection flow info when its first subscription has URL #noFlow', async function () {
+        state[SUBS_KEY][0] = {
+            name: 'local-vless',
+            source: 'remote',
+            url: '/api/file/nodes#noFlow',
+            subUserinfo: 'upload=1; download=2; total=10; plan_name=Child',
+        };
+        state[FILES_KEY] = [
+            { name: 'nodes', source: 'local', content: VLESS_WS },
+        ];
+        const collection = state[COLLECTIONS_KEY][0];
+        collection.firstSubFlow = true;
+        collection.subUserinfo = 'upload=3; download=4; total=20';
+
+        const res = await requestDownloadCollection({ target: 'JSON' });
+        expect(res.headers['subscription-userinfo']).to.equal(
+            collection.subUserinfo,
+        );
+        expect(res.headers).not.to.have.property('plan-name');
+    });
+
+    it('uses processed file content for flowUrl and collection subUserinfo', async function () {
+        const path = '/api/file/flow%20info';
+        state[FILES_KEY] = [
+            {
+                name: 'flow info',
+                source: 'local',
+                content: 'download=5',
+                process: [
+                    {
+                        type: 'Script Operator',
+                        args: {
+                            mode: 'script',
+                            content: "$content += '; total=20'",
+                        },
+                    },
+                ],
+            },
+            { name: 'nodes', source: 'local', content: VLESS_WS },
+        ];
+        const sub = state[SUBS_KEY][0];
+        sub.source = 'remote';
+        sub.url = `/api/file/nodes#flowUrl=${encodeURIComponent(path)}`;
+        state[COLLECTIONS_KEY][0].subUserinfo = path;
+
+        const flow = await requestSubscriptionFlow({});
+        expect(flow.sent.data.usage.download).to.equal(5);
+        expect(flow.sent.data.total).to.equal(20);
+        const collection = await requestDownloadCollection({ target: 'JSON' });
+        expect(collection.headers['subscription-userinfo']).to.equal(
+            'download=5; total=20',
+        );
+    });
+
+    it('ignores missing or invalid flow files without forwarding their contents', async function () {
+        state[FILES_KEY] = [
+            { name: 'bad', source: 'local', content: 'other=value' },
+        ];
+        for (const name of ['missing', 'bad']) {
+            state[SUBS_KEY][0].subUserinfo = `/api/file/${name}`;
+            const flow = await requestSubscriptionFlow({});
+            expect(flow.sent.error.code).to.equal('NO_FLOW_INFO');
+            const download = await requestDownloadSubscription({
+                target: 'JSON',
+            });
+            expect(download.statusCode).to.equal(200);
+            expect(download.headers).not.to.have.property(
+                'subscription-userinfo',
+            );
+        }
+    });
+
+    it('uses inline flow info for an internal file unless noFlow is set', async function () {
+        const sub = state[SUBS_KEY][0];
+        sub.source = 'remote';
+        sub.url = '/api/file/mesl';
+        sub.subUserinfo = 'upload=1; download=2; total=10; expire=1893456000';
+
+        const res = await requestSubscriptionFlow({});
+        expect(res.statusCode).to.equal(200);
+        expect(res.sent.data.usage).to.deep.equal({ upload: 1, download: 2 });
+        expect(res.sent.data.total).to.equal(10);
+        expect(res.sent.data.expires).to.equal(1893456000);
+
+        sub.url += '#noFlow';
+        const disabled = await requestSubscriptionFlow({});
+        expect(disabled.sent.error.code).to.equal('NO_FLOW_INFO');
+    });
+
+    const flowLink = 'https://example.test/usage#noCache';
+    for (const [field, source] of Object.entries({
+        subUserinfo: { url: '/api/file/mesl', subUserinfo: flowLink },
+        flowUrl: {
+            url: `/api/file/mesl#flowUrl=${encodeURIComponent(flowLink)}`,
+        },
+    })) {
+        it(`uses ${field} for internal file subscriptions and downloads`, async function () {
+            state[SUBS_KEY][0] = {
+                name: 'local-vless',
+                source: 'remote',
+                ...source,
+            };
+            state[FILES_KEY] = [
+                { name: 'mesl', source: 'local', content: VLESS_WS },
+            ];
+            state[COLLECTIONS_KEY][0].firstSubFlow = true;
+            const originalHTTP = openApi.HTTP;
+            const requests = [];
+            const usage = 'upload=1; download=2; total=10';
+            openApi.HTTP = () => ({
+                get: async ({ url }) => {
+                    requests.push(url);
+                    return { statusCode: 200, body: usage };
+                },
+            });
+            try {
+                const flow = await requestSubscriptionFlow({});
+                expect(flow.statusCode).to.equal(200);
+                expect(flow.sent.data.total).to.equal(10);
+                expect(requests).to.deep.equal(['https://example.test/usage']);
+
+                for (const request of [
+                    requestDownloadSubscription,
+                    requestDownloadCollection,
+                ]) {
+                    const res = await request({ target: 'JSON' });
+                    expect(res.headers['subscription-userinfo']).to.equal(
+                        usage,
+                    );
+                }
+            } finally {
+                openApi.HTTP = originalHTTP;
+            }
+        });
+    }
+
     it('returns 500 when the subscription URL disables the flow endpoint', async function () {
         const sub = state[SUBS_KEY][0];
         sub.source = 'remote';
         for (const url of [
             'https://example.test/sub#noFlow',
+            '/api/file/mesl',
             'file://sub.yaml',
         ]) {
             sub.url = url;

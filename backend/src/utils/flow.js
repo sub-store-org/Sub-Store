@@ -5,6 +5,7 @@ import { getPolicyDescriptor } from '@/utils';
 import $ from '@/core/app';
 import headersResourceCache from '@/utils/headers-resource-cache';
 import { runBackendRequestTask } from '@/utils/request-concurrency';
+import { produceArtifact } from '@/restful/sync';
 
 export function getFlowField(headers) {
     const keys = Object.keys(headers);
@@ -26,6 +27,19 @@ export function getFlowField(headers) {
         webPage ? `; app_url=${encodeURIComponent(webPage)}` : ''
     }${planName ? `; plan_name=${encodeURIComponent(planName)}` : ''}`;
 }
+
+function validateFlowInfo(value) {
+    const parsed = parseFlowHeaders(value);
+    if (
+        !Number.isFinite(parsed?.total) ||
+        !Number.isFinite(parsed?.usage?.download) ||
+        !Number.isFinite(parsed?.usage?.upload)
+    ) {
+        throw new Error('未包含合法的流量信息');
+    }
+    return value;
+}
+
 export async function getFlowHeaders(
     rawUrl,
     ua,
@@ -54,9 +68,26 @@ export async function getFlowHeaders(
             }
         }
     }
-    if ($arguments?.noFlow || !/^https?/.test(url)) {
-        return;
+    if ($arguments?.noFlow) return;
+    // 只读取显式指定的流量文件，订阅本身引用的文件仍是节点来源。
+    const flowFile = flowUrl && url.match(/^\/api\/file\/(.+)$/);
+    if (flowFile) {
+        try {
+            const body = await produceArtifact({
+                type: 'file',
+                name: decodeURIComponent(flowFile[1]),
+                ua,
+                proxy: customProxy,
+                noFlow: true,
+                noCache: $arguments?.noCache,
+            });
+            return validateFlowInfo(body.trim());
+        } catch (e) {
+            $.error(`从内部文件 ${url} 获取流量信息失败: ${e.message ?? e}`);
+            return;
+        }
     }
+    if (!/^https?/.test(url)) return;
     const { isStash, isLoon, isShadowRocket, isQX } = ENV();
     const insecure = $arguments?.insecure
         ? $.env.isNode
@@ -146,16 +177,7 @@ export async function getFlowHeaders(
                     throw new Error(`statusCode: ${statusCode}`);
                 }
                 flowUrlHeaders = headers;
-                const parsed = parseFlowHeaders(body);
-                if (
-                    Number.isFinite(parsed?.total) &&
-                    Number.isFinite(parsed?.usage?.download) &&
-                    Number.isFinite(parsed?.usage?.upload)
-                ) {
-                    flowInfo = body;
-                } else {
-                    throw new Error('响应体中未包含合法的流量信息');
-                }
+                flowInfo = validateFlowInfo(body);
             } catch (e) {
                 $.error(
                     `使用 GET 方法从响应体获取流量信息失败: ${flowUrl}, ${
@@ -168,24 +190,16 @@ export async function getFlowHeaders(
                 );
                 if (flowUrlHeaders) {
                     try {
-                        const flowField = getFlowField(flowUrlHeaders);
-                        const parsed = parseFlowHeaders(flowField);
-                        if (
-                            Number.isFinite(parsed?.total) &&
-                            Number.isFinite(parsed?.usage?.download) &&
-                            Number.isFinite(parsed?.usage?.upload)
-                        ) {
-                            $.info(
-                                `使用 GET 方法从响应头获取流量信息成功: ${flowUrl}, ${
-                                    customHeaders
-                                        ? JSON.stringify(customHeaders)
-                                        : `User-Agent: ${userAgent || ''}`
-                                }, Insecure: ${!!insecure}, Proxy: ${proxy}`,
-                            );
-                            flowInfo = flowField;
-                        } else {
-                            throw new Error('响应体中未包含合法的流量信息');
-                        }
+                        flowInfo = validateFlowInfo(
+                            getFlowField(flowUrlHeaders),
+                        );
+                        $.info(
+                            `使用 GET 方法从响应头获取流量信息成功: ${flowUrl}, ${
+                                customHeaders
+                                    ? JSON.stringify(customHeaders)
+                                    : `User-Agent: ${userAgent || ''}`
+                            }, Insecure: ${!!insecure}, Proxy: ${proxy}`,
+                        );
                     } catch (e) {
                         $.error(
                             `使用 GET 方法从响应头获取流量信息失败: ${flowUrl}, ${

@@ -38,21 +38,22 @@ function parseFlowError() {
     );
 }
 
-async function resolveCustomSubUserinfo(name, sub) {
-    if (!/^https?:\/\//.test(sub.subUserinfo)) return sub.subUserinfo;
+export async function resolveCustomSubUserinfo(sub, proxy) {
+    const { name, subUserinfo } = sub;
+    if (!/^(?:https?:\/\/|\/api\/file\/)/.test(subUserinfo)) return subUserinfo;
     try {
         return await getFlowHeaders(
             undefined,
             undefined,
             undefined,
-            sub.proxy,
-            sub.subUserinfo,
+            proxy || sub.proxy,
+            subUserinfo,
         );
     } catch (e) {
         $.error(
-            `订阅 ${name} 使用自定义流量链接 ${
-                sub.subUserinfo
-            } 获取流量信息时发生错误: ${JSON.stringify(e)}`,
+            `订阅 ${name} 使用自定义流量链接获取流量信息时发生错误: ${
+                e.message ?? e
+            }`,
         );
     }
 }
@@ -87,14 +88,14 @@ function parseSubscriptionUrl(rawUrl) {
 }
 
 async function fetchLocalFlowInfo(name, sub) {
-    if (!sub.subUserinfo) {
+    const subUserInfo = await resolveCustomSubUserinfo(sub);
+    if (!subUserInfo) {
         throw new RequestInvalidError(
             'NO_FLOW_INFO',
             'N/A',
             `Local subscription ${name} has no flow information!`,
         );
     }
-    const subUserInfo = await resolveCustomSubUserinfo(name, sub);
     try {
         return { ...parseFlowHeaders(subUserInfo) };
     } catch (e) {
@@ -113,7 +114,7 @@ async function fetchRemoteFlowInfo(name, sub, customUrl) {
     let flowHeaders;
     try {
         ({ url, $arguments } = parseSubscriptionUrl(customUrl || sub.url));
-        if ($arguments.noFlow || !/^https?/.test(url)) {
+        if ($arguments.noFlow) {
             return { noFlow: true };
         }
         flowHeaders = await getFlowHeaders(
@@ -131,7 +132,9 @@ async function fetchRemoteFlowInfo(name, sub, customUrl) {
         );
     }
 
-    if (!flowHeaders && !sub.subUserinfo) {
+    const subUserInfo = await resolveCustomSubUserinfo(sub);
+    if (!flowHeaders && !subUserInfo) {
+        if (!/^https?/.test(url)) return { noFlow: true };
         throw new InternalServerError(
             'NO_FLOW_INFO',
             'No flow info',
@@ -144,7 +147,6 @@ async function fetchRemoteFlowInfo(name, sub, customUrl) {
             startDate: $arguments.startDate,
             cycleDays: $arguments.cycleDays,
         });
-        const subUserInfo = await resolveCustomSubUserinfo(name, sub);
         const result = {
             ...parseFlowHeaders(
                 [subUserInfo, flowHeaders].filter((i) => i).join('; '),
@@ -156,7 +158,7 @@ async function fetchRemoteFlowInfo(name, sub, customUrl) {
         return { data: result };
     } catch (e) {
         $.error(
-            `Failed to parse flow info for local subscription ${name}: ${
+            `Failed to parse flow info for subscription ${name}: ${
                 e.message ?? e
             }`,
         );
