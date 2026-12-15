@@ -74,7 +74,17 @@ export default function Loon_Producer() {
     };
     return {
         produce: (proxy, type, opts = {}) => {
-            const result = produce(proxy, type, opts);
+            let result = produce(proxy, type, opts);
+            const interfaceName = getIfNotBlank(
+                proxy.interface ?? proxy['interface-name'],
+            )?.trim();
+            if (interfaceName) {
+                result += `,interface=${formatLoonValue(interfaceName)}`;
+            }
+            const allowOther = proxy['allow-other-interface'];
+            if ([true, false, 'true', 'false'].includes(allowOther)) {
+                result += `,allow-other-interface=${allowOther}`;
+            }
             const serverDns = proxy['server-dns'];
             return Array.isArray(serverDns) && serverDns.length > 0
                 ? `${result},server-dns="${serverDns.join(',')}"`

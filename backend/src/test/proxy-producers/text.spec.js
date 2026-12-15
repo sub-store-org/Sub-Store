@@ -931,6 +931,60 @@ describe('Proxy text producers', function () {
         );
     });
 
+    it('round-trips Loon interface options alongside server-dns', function () {
+        const expected = {
+            'interface-name': 'en1',
+            'allow-other-interface': false,
+            'server-dns': ['system', '1.1.1.1'],
+        };
+        for (const input of [
+            'SS=shadowsocks,ss.example.com,8388,aes-128-gcm,"secret"',
+            'Tailnet=tailscale',
+            'WG=wireguard,interface-ip=10.0.0.2,interface-ipv6=fd00::2,private-key=private-key,peers=[{endpoint=wg.example.com:51820,public-key=public-key}]',
+        ]) {
+            const [proxy] = ProxyUtils.parse(
+                `${input},server-dns=system,1.1.1.1, interface = "en1", allow-other-interface = "false"`,
+            );
+            expectSubset(proxy, expected, input);
+            const output = produceExternal('Loon', proxy);
+            expect(output).to.include(
+                ',interface=en1,allow-other-interface=false',
+            );
+            expectSubset(ProxyUtils.parse(output)[0], expected, input);
+        }
+    });
+
+    it('converts interface options between Surge and Loon and accepts script edits', function () {
+        const [proxy] = ProxyUtils.parse(
+            'SS=ss,ss.example.com,8388,encrypt-method=aes-128-gcm,password=secret,interface=en0,allow-other-interface=true',
+        );
+        const output = produceExternal('Loon', proxy);
+        expect(output).to.include(',interface=en0,allow-other-interface=true');
+        const [parsed] = ProxyUtils.parse(output);
+        const surge = produceExternal('Surge', parsed);
+        expect(surge).to.include(',interface=en0');
+        expect(surge).to.include(',allow-other-interface=true');
+
+        parsed.interface = 'Wi-Fi, 2';
+        delete parsed['allow-other-interface'];
+        const edited = produceExternal('Loon', parsed);
+        expect(edited).to.include(',interface="Wi-Fi, 2"');
+        expect(edited).to.not.include('allow-other-interface=');
+        expect(ProxyUtils.parse(edited)[0]['interface-name']).to.equal(
+            'Wi-Fi, 2',
+        );
+    });
+
+    it('keeps allow-other-interface independent of the Loon interface name', function () {
+        const [proxy] = ProxyUtils.parse(
+            'Proxy=trojan,example.com,443,"secret",allow-other-interface=false',
+        );
+        expect(proxy['allow-other-interface']).to.equal(false);
+        const output = produceExternal('Loon', proxy);
+        expect(output).to.include(',allow-other-interface=false');
+        expect(output).to.not.include(',interface=');
+    });
+
     it('round-trips quoted and unquoted Loon server-dns for every protocol', function () {
         const inputs = [
             'SS=shadowsocks,ss.example.com,8388,aes-128-gcm,"secret"',

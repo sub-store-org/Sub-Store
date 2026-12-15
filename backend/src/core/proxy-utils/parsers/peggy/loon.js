@@ -382,6 +382,10 @@ server_dns = comma "server-dns" equals value:(
     proxy["server-dns"] = value.split(",").map((item) => item.trim()).filter(Boolean);
 }
 
+interface_option = comma key:("interface"/"allow-other-interface") equals value:option_value {
+    options.setLoonInterfaceOption(proxy, key, value);
+}
+
 tag = match:[^=,]* { proxy.name = match.join("").trim(); }
 quoted_value = '"' match:$[^"]* '"' { return match; }
 option_value = quoted_value / match:$[^,"]* { return match.trim(); }
@@ -389,8 +393,17 @@ comma = _ "," _
 equals = _ "=" _
 _ = [ \r\t]*
 bool = b:("true"/"false") { return b === "true" }
-others = server_dns / (comma [^=,]+ equals [^=,]+)
+others = server_dns / interface_option / (comma [^=,]+ equals [^=,]+)
 `;
+
+export function setLoonInterfaceOption(proxy, key, value) {
+    value = value.trim();
+    if (key === 'interface') {
+        if (value) proxy.interface = value;
+    } else if (value === 'true' || value === 'false') {
+        proxy[key] = value === 'true';
+    }
+}
 
 function decodeGeckoPassword(value) {
     const bytes = Buffer.from(value, 'base64');
@@ -415,6 +428,7 @@ export default function getParser() {
                     LOON_TROJAN_GRPC_H2C,
                     getLoonXhttpAlpnSettings,
                     setLoonXhttpOption,
+                    setLoonInterfaceOption,
                     decodeGeckoPassword,
                 }),
         };

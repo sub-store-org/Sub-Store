@@ -9,7 +9,7 @@ import {
     isPlainObject,
 } from '@/utils';
 import getSurgeParser from './peggy/surge';
-import getLoonParser from './peggy/loon';
+import getLoonParser, { setLoonInterfaceOption } from './peggy/loon';
 import getQXParser from './peggy/qx';
 import getTrojanURIParser from './peggy/trojan-uri';
 import $ from '@/core/app';
@@ -3044,7 +3044,17 @@ function Loon_WireGuard() {
             ],
         };
 
-        proxy;
+        // Only read top-level options, skipping peers and commas in quoted values.
+        const fields = line.replace(peers, '').match(/(?:[^",]+|"[^"]*")+/g);
+        for (const field of fields) {
+            const option = field.match(
+                /^\s*(interface|allow-other-interface)\s*=\s*(.*)$/i,
+            );
+            if (!option) continue;
+            const [, key, raw] = option;
+            const value = raw.trim().replace(/^"(.*)"$/, '$1');
+            setLoonInterfaceOption(proxy, key.toLowerCase(), value);
+        }
         if (Array.isArray(proxy.dns) && proxy.dns.length > 0) {
             proxy['remote-dns-resolve'] = true;
         }
