@@ -4682,9 +4682,9 @@ describe('Proxy text producers', function () {
         }
     });
 
-    it('produces Surfboard Snell versions 1 through 5', function () {
-        const psk = String.raw`secret\\key`;
-        for (const version of [1, 2, 3, 4, 5]) {
+    it('produces Surfboard Snell versions 1 through 6', function () {
+        const psk = String.raw`secret\\keys`;
+        for (const version of [1, 2, 3, 4, 5, 6]) {
             const output = produceExternal('Surfboard', {
                 type: 'snell',
                 name: `Surfboard Snell ${version}`,
@@ -4699,6 +4699,128 @@ describe('Proxy text producers', function () {
             );
             expect(ProxyUtils.parse(output)[0].psk).to.equal(psk);
         }
+    });
+
+    it('round-trips quotes and backslashes in Surfboard Snell v6 PSKs', function () {
+        const proxy = {
+            type: 'snell',
+            name: 'Quoted',
+            server: 'example.com',
+            port: 443,
+            version: 6,
+            mode: 'unshaped',
+            psk: String.raw`test"key,udp=false,part\"end`,
+        };
+        const output = produceExternal('Surfboard', proxy);
+        expect(output).to.equal(
+            String.raw`Quoted=snell,example.com,443,version=6,psk="test\"key,udp=false,part\\\"end",mode=unshaped`,
+        );
+        const [parsed] = ProxyUtils.parse(output);
+        expectSubset(parsed, { ...proxy, udp: true });
+    });
+
+    it('keeps trailing Snell PSK backslashes separate from later options', function () {
+        for (const target of ['Surfboard', 'Surge']) {
+            for (const count of [1, 2, 3, 4]) {
+                const proxy = {
+                    type: 'snell',
+                    name: 'Trailing',
+                    server: 'example.com',
+                    port: 443,
+                    version: 6,
+                    psk: 'snell\\\\test-key' + '\\'.repeat(count),
+                    mode: 'unshaped',
+                    udp: target === 'Surge',
+                    'underlying-proxy': ',version=5,mode=default',
+                };
+                const output = produceExternal(target, proxy);
+                const [parsed] = ProxyUtils.parse(output);
+                expectSubset(parsed, proxy, target);
+                expect(produceExternal(target, parsed)).to.equal(output);
+            }
+        }
+    });
+
+    it('decodes Snell underlying-proxy quotes and backslashes exactly once', function () {
+        for (const target of ['Surfboard', 'Surge']) {
+            for (const chain of ['Entry "A"', 'Entry\\Group, "A"\\']) {
+                const proxy = {
+                    type: 'snell',
+                    name: 'Chain',
+                    server: 'example.com',
+                    port: 443,
+                    version: 6,
+                    psk: 'snell-test-psk',
+                    udp: true,
+                    'underlying-proxy': chain,
+                };
+                const output = produceExternal(target, proxy);
+                const [parsed] = ProxyUtils.parse(output);
+                expectSubset(parsed, proxy, target);
+                expect(produceExternal(target, parsed)).to.equal(output);
+            }
+        }
+    });
+
+    it('round-trips Surfboard Snell v6 modes and policy options', function () {
+        for (const [mode, blockQuic] of [
+            ['default', 'auto'],
+            ['unshaped', 'on'],
+            ['unsafe-raw', 'off'],
+        ]) {
+            const line = `Snell v6=snell,snell.example.com,443,version=6,psk="测试密码",mode=${mode},udp-relay=false,block-quic=${blockQuic},underlying-proxy="Entry Group"`;
+            const [proxy] = ProxyUtils.parse(line);
+            expect(produceExternal('Surfboard', proxy)).to.equal(line);
+        }
+    });
+
+    it('does not silently default an explicit Surfboard Snell v6 mode', function () {
+        const prefix = 'snell,snell.example.com,443,psk=snell-test-psk';
+        const { result } = captureErrors(() =>
+            produceInternal(
+                'Surfboard',
+                ProxyUtils.parse(
+                    `Valid=${prefix},version=6,mode=UNSHAPED\nInvalid=${prefix},mode=fast,version=6`,
+                ),
+            ),
+        );
+        expect(result).to.deep.equal([
+            'Valid=snell,snell.example.com,443,version=6,psk="snell-test-psk",mode=unshaped,udp-relay=true',
+        ]);
+    });
+
+    it('filters incompatible Surfboard Snell v6 options and checks PSK byte length', function () {
+        const proxy = {
+            type: 'snell',
+            name: 'Snell',
+            server: 'snell.example.com',
+            port: 443,
+            version: '6',
+            psk: 'snell-test-psk',
+            mode: 'unshaped',
+            udp: true,
+        };
+        const maxPsk = '密'.repeat(85);
+        const { result } = captureErrors(() =>
+            produceInternal('surfboard', [
+                { ...proxy, version: 7 },
+                { ...proxy, mode: 'unknown' },
+                { ...proxy, 'obfs-opts': { mode: 'http' } },
+                { ...proxy, obfs: 'tls' },
+                { ...proxy, plugin: 'shadow-tls' },
+                { ...proxy, psk: undefined },
+                { ...proxy, psk: 'x'.repeat(11) },
+                { ...proxy, psk: 'not-a-single\nline-key' },
+                { ...proxy, psk: maxPsk + 'x' },
+                { ...proxy, psk: maxPsk },
+                { ...proxy, version: 5, psk: 'short' },
+            ]),
+        );
+
+        expect(result).to.deep.equal([
+            `Snell=snell,snell.example.com,443,version=6,psk="${maxPsk}",mode=unshaped,udp-relay=true`,
+            'Snell=snell,snell.example.com,443,version=5,psk="short",udp-relay=true',
+        ]);
     });
 
     it('appends Surfboard block-quic to supported protocols', function () {

@@ -4,6 +4,7 @@ import {
     isPresent,
     normalizeWireGuardInterface,
     quoteProxyValue,
+    quoteSnellPsk,
     supportsVlessTransportSecurity,
 } from './utils';
 import { isNotBlank, getIfNotBlank, isIPv4, isIPv6, isPlainObject } from '@/utils';
@@ -96,6 +97,14 @@ export function appendSurgePolicyParameters(result, proxy) {
 
     for (const [key, value] of Object.entries(parameters)) {
         if (value == null) continue;
+        if (
+            proxy.type === 'snell' &&
+            key === 'underlying-proxy' &&
+            /[,"'\\]/.test(value)
+        ) {
+            result.append(`,${key}=${quoteProxyValue(value)}`);
+            continue;
+        }
         const formatted =
             typeof value === 'string' && value.includes(',')
                 ? quoteSurgeValue(value)
@@ -796,7 +805,7 @@ function snell(proxy) {
     const result = new Result(proxy);
     result.append(`${proxy.name}=${proxy.type},${proxy.server},${proxy.port}`);
     result.appendIfPresent(`,version=${proxy.version}`, 'version');
-    result.appendIfPresent(`,psk="${proxy.psk}"`, 'psk');
+    result.appendIfPresent(`,psk=${quoteSnellPsk(proxy.psk)}`, 'psk');
     if (Number(proxy.version) === 6) {
         result.appendIfPresent(`,mode=${proxy.mode}`, 'mode');
     }

@@ -37,6 +37,14 @@ export function quoteProxyValue(value) {
     return `"${String(value).replace(/["\\]/g, '\\$&')}"`;
 }
 
+export function quoteSnellPsk(value) {
+    const psk = String(value);
+    // 旧配置保留中间的字面反斜杠。双引号或末尾反斜杠需要成对转义。
+    return psk.includes('"') || psk.endsWith('\\')
+        ? quoteProxyValue(psk)
+        : `"${psk}"`;
+}
+
 export function supportsVlessTransportSecurity(proxy) {
     const { network, flow, encryption } = proxy;
     const reality = proxy['reality-opts'];

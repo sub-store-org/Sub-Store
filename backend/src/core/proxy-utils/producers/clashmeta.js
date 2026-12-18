@@ -1,4 +1,3 @@
-import { Buffer } from 'buffer';
 import {
     getWireGuardAddressWithCIDR,
     isPresent,
@@ -17,6 +16,7 @@ import {
 import { ECH_DNS_FIELD } from '../ech-utils';
 import $ from '@/core/app';
 import { normalizeVmessSecurity } from '../vmess-security';
+import { isValidSnellV6Psk, SNELL_V6_MODES } from '../snell';
 
 const ipVersions = {
     dual: 'dual',
@@ -505,11 +505,12 @@ function supportsMihomoSnell(proxy) {
     } else if (!obfsModes.includes(obfsOpts?.mode ?? '')) {
         reason = 'unsupported obfs-opts.mode';
     } else if (isV6) {
-        const pskLength = Buffer.byteLength(String(psk), 'utf8');
-        if (pskLength < 12 || pskLength > 255) {
+        if (!isValidSnellV6Psk(psk)) {
             reason = 'PSK must be 12 to 255 UTF-8 bytes';
         } else if (
-            !['', 'default', 'unshaped', 'unsafe-raw'].includes(mode ?? '')
+            mode != null &&
+            mode !== '' &&
+            !SNELL_V6_MODES.includes(mode)
         ) {
             reason = 'unsupported mode';
         }

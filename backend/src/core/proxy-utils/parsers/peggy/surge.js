@@ -79,7 +79,7 @@ const grammars = String.raw`
         return value.replace(/\\(["\\])/g, "$1");
     }
     function supportsQuotedEscapes() {
-        return proxy.type === "vless" || proxy.type === "h2-connect";
+        return proxy.type === "vless" || proxy.type === "h2-connect" || proxy.type === "snell";
     }
     function readQuotedHeaderKey(text, start) {
         const quote = text[start];
@@ -503,8 +503,7 @@ ssh = tag equals "ssh" address (username password)? (usernamek passwordk)? (serv
     proxy.type = "ssh";
     handleShadowTLS();
 }
-snell = tag equals ("snell"i/"opensnell"i) address (snell_version/snell_mode/snell_psk/obfs/obfs_host/obfs_uri/udp_relay/udp_port/reuse/alpn/shadow_tls_version/shadow_tls_sni/shadow_tls_password/proxy_policy_parameter/others)* {
-    proxy.type = "snell";
+snell = tag equals snell_address (snell_version/snell_mode/snell_psk/obfs/obfs_host/obfs_uri/udp_relay/udp_port/reuse/alpn/shadow_tls_version/shadow_tls_sni/shadow_tls_password/proxy_policy_parameter/others)* {
     // handle obfs
     if (obfs.type == "http" || obfs.type === "tls") {
         $set(proxy, "obfs-opts.mode", obfs.type);
@@ -661,13 +660,18 @@ client_fingerprint = comma "client-fingerprint" equals value:quoted_value { clie
 client_cert = comma "client-cert" equals match:[^,]+ { proxy["keystore-client-cert"] = stripQuotes(match.join("")); }
 ech_config = comma "ech-config" equals value:quoted_value { echConfig = value; }
 
-snell_psk = comma "psk" equals value:quoted_value { proxy.psk = value; }
+snell_address = ("snell"i/"opensnell"i) address { proxy.type = "snell"; }
+snell_psk = comma "psk" equals value:(
+    text:double_quoted_value {
+        const escaped = text.includes('\\"') || text.endsWith("\\\\");
+        return escaped ? unescapeQuotedValue(text) : text;
+    }
+    / quoted_value
+) { proxy.psk = value; }
 snell_version = comma "version" equals match:$[0-9]+ { proxy.version = parseInt(match.trim()); }
 snell_mode = comma "mode" equals match:[^,]+ {
-    const mode = stripQuotes(match.join("")).trim();
-    if (["default", "unshaped", "unsafe-raw"].includes(mode)) {
-        proxy.mode = mode;
-    }
+    const mode = stripQuotes(match.join("")).trim().toLowerCase();
+    if (mode) proxy.mode = mode;
 }
 
 usernamek = comma "username" equals match:[^,]+ { proxy.username = match.join("").replace(/^"(.*?)"$/, '$1').replace(/^'(.*?)'$/, '$1'); }

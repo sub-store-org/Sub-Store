@@ -37,6 +37,7 @@ import {
     isSupportedXrayEchForceQuery,
 } from '../ech-utils';
 import { normalizeVmessSecurity } from '../vmess-security';
+import { SNELL_V6_MODES } from '../snell';
 
 function splitURIFragment(raw) {
     const [__, content, fragment] = /^(.*?)(?:#(.*?))?$/.exec(raw);
@@ -3198,13 +3199,21 @@ function Snell() {
     const name = 'Snell Parser';
     const test = (line) => /^[^=,]*=\s*(?:snell|opensnell)\s*,/i.test(line);
     const parse = (line) => {
-        const fields = line.match(/(?:[^",]+|"[^"]*")+/g).slice(3);
+        const fields = line.match(/(?:[^",]+|"(?:\\.|[^"\\])*")+/g).slice(3);
         const loonOption =
             /^(?:(?:udp|obfs-name|ip-mode|server-dns)\s*=|block-quic\s*=\s*(?:true|false)$)/;
         const isLoon =
             fields[0]?.trim().startsWith('"') ||
             fields.some((field) => loonOption.test(field.trim()));
-        return (isLoon ? getLoonParser() : getSurgeParser()).parse(line);
+        const proxy = (isLoon ? getLoonParser() : getSurgeParser()).parse(line);
+        if (proxy.mode && !SNELL_V6_MODES.includes(proxy.mode)) {
+            if (proxy.version === 6) {
+                $.error(`Unsupported Snell v6 mode for proxy ${proxy.name}`);
+                return [];
+            }
+            delete proxy.mode;
+        }
+        return proxy;
     };
     return { name, test, parse };
 }

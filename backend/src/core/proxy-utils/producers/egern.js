@@ -6,6 +6,7 @@ import {
     produceProxyListOutput,
 } from './utils';
 import { normalizeVmessSecurity } from '../vmess-security';
+import { normalizeSnellV6Mode } from '../snell';
 import { normalizeXhttpIntegerValue } from '../xhttp-utils';
 
 const ipVersions = {
@@ -832,7 +833,8 @@ function normalizeSnellVersion(version) {
 }
 
 function getEgernSnellOptions(proxy, snellVersion, supportsUdp) {
-    const mode = snellVersion === 6 ? getEgernSnellMode(proxy.mode) : undefined;
+    const mode =
+        snellVersion === 6 ? normalizeSnellV6Mode(proxy.mode) : undefined;
     // udp_port 缺省或为 0 时 UDP 走主端口；不在 1–65535 的不写，Egern 读到越界的端口
     // 整份订阅都会加载失败
     const udpPort = supportsUdp ? getPort(proxy['udp-port']) : undefined;
@@ -847,19 +849,6 @@ function getEgernSnellOptions(proxy, snellVersion, supportsUdp) {
         ...(udpPort != null ? { udp_port: udpPort } : {}),
         ...(obfsUri ? { obfs_uri: obfsUri } : {}),
     };
-}
-
-const EGERN_SNELL_MODES = ['default', 'unshaped', 'unsafe-raw'];
-
-// Snell v6 的 mode，与 Surge 一样不区分大小写；留空即 default
-function getEgernSnellMode(mode) {
-    if (mode == null || `${mode}`.trim() === '') return undefined;
-
-    const normalized = `${mode}`.trim().toLowerCase();
-    if (!EGERN_SNELL_MODES.includes(normalized)) {
-        throw new Error(`Snell mode ${mode} is not supported`);
-    }
-    return normalized;
 }
 
 function getPort(value) {
