@@ -47,6 +47,8 @@ export function createFrontendStaticMiddleware(root, fallbackPath) {
     if (!fallbackPath) return serveFile;
 
     return (req, res, next) => {
+        if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+
         const originalUrl = req.url;
         serveFile(req, res, (error) => {
             if (error) {
@@ -56,6 +58,7 @@ export function createFrontendStaticMiddleware(root, fallbackPath) {
             req.url = fallbackPath;
             serveFile(req, res, (fallbackError) => {
                 req.url = originalUrl;
+                if (!fallbackError) return res.status(404).end();
                 next(fallbackError);
             });
             req.url = originalUrl;

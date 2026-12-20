@@ -61,6 +61,18 @@ export default function serve() {
         const be_prefix = eval('process.env.SUB_STORE_BACKEND_PREFIX');
         const fe_be_path = eval('process.env.SUB_STORE_FRONTEND_BACKEND_PATH');
         const fe_path = eval('process.env.SUB_STORE_FRONTEND_PATH');
+        if (fe_path) {
+            const path = getPath();
+            const fs = getFs();
+            const fe_abs_path = path.resolve(fe_path);
+            try {
+                fs.accessSync(path.join(fe_abs_path, 'index.html'));
+            } catch (e) {
+                $.error(
+                    `[FRONTEND] index.html file not found in ${fe_abs_path}`,
+                );
+            }
+        }
         const mergedFrontend =
             be_merge && fe_path
                 ? createFrontendStaticMiddleware(fe_path, '/index.html')
@@ -342,8 +354,6 @@ export default function serve() {
                 // 'Asia/Shanghai' // timeZone
             );
         }
-        const path = getPath();
-        const fs = getFs();
         const data_url = eval('process.env.SUB_STORE_DATA_URL');
         const data_url_post = eval('process.env.SUB_STORE_DATA_URL_POST');
         const fe_be_path = eval('process.env.SUB_STORE_FRONTEND_BACKEND_PATH');
@@ -351,19 +361,8 @@ export default function serve() {
         const fe_host =
             eval('process.env.SUB_STORE_FRONTEND_HOST') || host || '::';
         const fe_path = eval('process.env.SUB_STORE_FRONTEND_PATH');
-        const fe_abs_path = path.resolve(
-            fe_path || path.join(__dirname, 'frontend'),
-        );
         const be_merge = eval('process.env.SUB_STORE_BACKEND_MERGE');
         if (fe_path && !be_merge) {
-            try {
-                fs.accessSync(path.join(fe_abs_path, 'index.html'));
-            } catch (e) {
-                $.error(
-                    `[FRONTEND] index.html file not found in ${fe_abs_path}`,
-                );
-            }
-
             const express_ = eval(`require("express")`);
             const history = eval(`require("connect-history-api-fallback")`);
             const { createProxyMiddleware } = eval(
