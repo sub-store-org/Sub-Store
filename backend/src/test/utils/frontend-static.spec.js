@@ -203,6 +203,40 @@ describe('frontend static middleware', function () {
         });
     });
 
+    it('returns 404 without reaching the backend when the merged SPA entry is missing', async function () {
+        fs.unlinkSync(path.join(frontendDir, 'index.html'));
+        const app = express();
+        app.use(createFrontendStaticMiddleware(frontendDir, '/index.html'));
+        let reachedBackend = false;
+        app.get('/', (_, res) => {
+            reachedBackend = true;
+            if (!res.headersSent) res.send('backend');
+        });
+
+        await withServer(app, async (baseUrl) => {
+            for (const method of ['GET', 'HEAD']) {
+                const response = await request(baseUrl, '/', { method });
+                expect(response.statusCode).to.equal(404);
+                expect(response.body).to.have.length(0);
+                expect(reachedBackend).to.equal(false);
+            }
+        });
+    });
+
+    it('passes non-static methods to the next route in merged mode', async function () {
+        const app = express();
+        app.use(createFrontendStaticMiddleware(frontendDir, '/index.html'));
+        app.all('/', (_, res) => res.send('backend'));
+
+        await withServer(app, async (baseUrl) => {
+            for (const method of ['POST', 'PUT']) {
+                const response = await request(baseUrl, '/', { method });
+                expect(response.statusCode).to.equal(200);
+                expect(response.body.toString()).to.equal('backend');
+            }
+        });
+    });
+
     it('preserves merged and standalone SPA routing', async function () {
         const merged = express();
         const mergedFrontend = createFrontendStaticMiddleware(
