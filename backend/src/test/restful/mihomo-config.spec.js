@@ -7,6 +7,9 @@ import { after, afterEach, before, beforeEach, describe, it } from 'mocha';
 import { FILES_KEY, SUBS_KEY } from '@/constants';
 import { safeLoad } from '@/utils/yaml';
 
+const juicity =
+    'type: juicity, server: juicity.example.com, port: 443, uuid: 11111111-1111-4111-8111-111111111111, password: pass';
+
 let $;
 let registerFileRoutes;
 let registerPreviewRoutes;
@@ -207,7 +210,8 @@ describe('mihomo config file routes', function () {
                     content:
                         'proxies:\n' +
                         '  - {name: Supported, type: ss, server: ss.example.com, port: 8388, cipher: aes-128-gcm, password: secret}\n' +
-                        '  - {name: Unsupported, type: naive, server: naive.example.com, port: 443, username: user, password: pass, sni: naive.example.com}',
+                        '  - {name: Naive, type: naive, server: naive.example.com, port: 443, quic: true}\n' +
+                        `  - {name: Unsupported, ${juicity}}`,
                     process: [],
                 },
             ],
@@ -282,6 +286,10 @@ describe('mihomo config file routes', function () {
         expect(res.statusCode).to.equal(200);
         expect(res.sent).to.include('proxies:');
         expect(res.sent).to.include('name: Supported');
+        expect(safeLoad(res.sent).proxies[1]).to.include({
+            type: 'naive',
+            protocol: 'quic',
+        });
         expect(res.sent).to.not.include('name: Unsupported');
     });
 
@@ -540,7 +548,7 @@ profiles: &profiles [*profile]
                 'mixed-port: 7890\n' +
                 'proxies:\n' +
                 '  - {name: Query Supported, type: ss, server: ss.example.com, port: 8388, cipher: aes-128-gcm, password: secret}\n' +
-                '  - {name: Query Unsupported, type: naive, server: naive.example.com, port: 443, username: user, password: pass, sni: naive.example.com}',
+                `  - {name: Query Unsupported, ${juicity}}`,
         });
 
         expect(res.statusCode).to.equal(200);
@@ -562,7 +570,7 @@ profiles: &profiles [*profile]
                 'mixed-port: 7890\n' +
                 'proxies:\n' +
                 '  - {name: Fake Supported, type: ss, server: ss.example.com, port: 8388, cipher: aes-128-gcm, password: secret}\n' +
-                '  - {name: Fake Unsupported, type: naive, server: naive.example.com, port: 443, username: user, password: pass, sni: naive.example.com}',
+                `  - {name: Fake Unsupported, ${juicity}}`,
         });
 
         expect(res.statusCode).to.equal(200);
@@ -596,7 +604,7 @@ profiles: &profiles [*profile]
                     'mixed-port: 7890\n' +
                     'proxies:\n' +
                     '  - {name: Supported, type: ss, server: ss.example.com, port: 8388, cipher: aes-128-gcm, password: secret}\n' +
-                    '  - {name: Unsupported, type: naive, server: naive.example.com, port: 443, username: user, password: pass, sni: naive.example.com}',
+                    `  - {name: Unsupported, ${juicity}}`,
                 process: [],
             },
         ];
@@ -697,7 +705,7 @@ profiles: &profiles [*profile]
                     'mixed-port: 7890\n' +
                     'proxies:\n' +
                     '  - {name: Supported, type: ss, server: ss.example.com, port: 8388, cipher: aes-128-gcm, password: secret}\n' +
-                    '  - {name: Unsupported, type: naive, server: naive.example.com, port: 443, username: user, password: pass, sni: naive.example.com}',
+                    `  - {name: Unsupported, ${juicity}}`,
                 process: [],
             },
         ];
@@ -722,7 +730,7 @@ profiles: &profiles [*profile]
                     'mixed-port: 7890\n' +
                     'proxies:\n' +
                     '  - {name: Supported, type: ss, server: ss.example.com, port: 8388, cipher: aes-128-gcm, password: secret}\n' +
-                    '  - {name: Unsupported, type: naive, server: naive.example.com, port: 443, username: user, password: pass, sni: naive.example.com}',
+                    `  - {name: Unsupported, ${juicity}}`,
                 process: [],
             },
         ];

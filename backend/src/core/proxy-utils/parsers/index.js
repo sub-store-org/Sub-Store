@@ -196,6 +196,38 @@ function URI_PROXY() {
     };
     return { name, test, parse };
 }
+function URI_Naive() {
+    const name = 'URI NaiveProxy Parser';
+    const test = (line) => /^naive\+(https|quic):\/\//i.test(line);
+    const parse = (line) => {
+        const { content, fragment } = splitURIFragment(line);
+        const match =
+            /^naive\+(https|quic):\/\/(?:([^:@/?]*):([^@/?]*)@)?(\[[^\]]+\]|[^:/?@\s]+)(?::(\d+))?\/?(\?.*)?$/i.exec(
+                content,
+            );
+        if (!match) throw new Error('Invalid NaiveProxy URI');
+        const [, protocol, username, password, server, port = '443', query] =
+            match;
+        if (Number(port) < 1 || Number(port) > 65535)
+            throw new Error('Invalid NaiveProxy port');
+        const proxy = {
+            type: 'naive',
+            name: fragment || `naive ${server}:${port}`,
+            server,
+            port: Number(port),
+            protocol: protocol.toLowerCase(),
+        };
+        if (username != null) {
+            proxy.username = decodeURIComponent(username);
+            proxy.password = decodeURIComponent(password);
+        }
+        const headers = getPathQueryParam(query, 'extra-headers');
+        if (headers) proxy['extra-headers'] = headers;
+        return proxy;
+    };
+    return { name, test, parse };
+}
+
 function URI_SOCKS() {
     const name = 'URI SOCKS Parser';
     const test = (line) => {
@@ -3253,6 +3285,7 @@ function isIP(ip) {
 
 export default [
     URI_PROXY(),
+    URI_Naive(),
     URI_SOCKS(),
     URI_SS(),
     URI_SSR(),

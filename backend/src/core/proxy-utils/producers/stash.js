@@ -4,6 +4,7 @@ import {
     supportsShadowsocksV2rayPluginMode,
 } from '@/core/proxy-utils/producers/utils';
 import { normalizeClashVmessSecurity } from '../vmess-security';
+import { getNaiveProtocol, parseNaiveHeaders } from '../naive';
 import {
     deleteHttpUpgradeEarlyDataMetadata,
     normalizeWebSocketEarlyDataPath,
@@ -42,6 +43,7 @@ export default function Stash_Producer() {
                         'anytls',
                         'tailscale',
                         'trusttunnel',
+                        'naive',
                         'masque',
                         'mieru',
                     ].includes(proxy.type) ||
@@ -66,6 +68,11 @@ export default function Stash_Producer() {
                             '2022-blake3-aes-256-gcm',
                         ].includes(proxy.cipher)) ||
                     (proxy.type === 'snell' && proxy.version > 6)
+                ) {
+                    return false;
+                } else if (
+                    proxy.type === 'naive' &&
+                    !['https', 'quic'].includes(getNaiveProtocol(proxy))
                 ) {
                     return false;
                 } else if (
@@ -137,6 +144,24 @@ export default function Stash_Producer() {
                     // https://github.com/MetaCubeX/Clash.Meta/blob/Alpha/docs/config.yaml#L400
                     // https://stash.wiki/proxy-protocols/proxy-types#vmess
                     proxy.cipher = normalizeClashVmessSecurity(proxy.cipher);
+                } else if (proxy.type === 'naive') {
+                    const protocol = getNaiveProtocol(proxy);
+                    if (['https', 'quic'].includes(protocol)) {
+                        proxy.quic = protocol === 'quic';
+                        delete proxy.protocol;
+                    }
+                    if (proxy['quic-congestion-control'] != null) {
+                        proxy['congestion-controller'] ??=
+                            proxy['quic-congestion-control'];
+                    }
+                    delete proxy['quic-congestion-control'];
+                    if (proxy['extra-headers'] != null) {
+                        proxy['extra-headers'] = parseNaiveHeaders(
+                            proxy['extra-headers'],
+                        );
+                    }
+                    if (proxy.uot) proxy['udp-over-tcp'] ??= true;
+                    delete proxy.uot;
                 } else if (proxy.type === 'tuic') {
                     const alpn = (
                         Array.isArray(proxy.alpn) ? proxy.alpn : [proxy.alpn]

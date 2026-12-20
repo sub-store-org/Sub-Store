@@ -106,6 +106,9 @@ function HTML() {
     return { name, test, parse };
 }
 
+// URI schemes can contain a plus sign, e.g. naive+https and naive+quic.
+const SUBSCRIPTION_LINE = /^(?:[\w+]+:\/\/\S|\w+\s*=\s*\w)/m;
+
 function Base64Encoded() {
     const name = 'Base64 Pre-processor';
 
@@ -135,7 +138,7 @@ function Base64Encoded() {
     };
     const parse = function (raw) {
         const decoded = Base64.decode(raw);
-        if (!/^\w+(:\/\/|\s*?=\s*?)\w+/m.test(decoded)) {
+        if (!SUBSCRIPTION_LINE.test(decoded)) {
             $.error(
                 `Base64 Pre-processor error: decoded line does not start with protocol`,
             );
@@ -155,7 +158,7 @@ function fallbackBase64Encoded() {
     };
     const parse = function (raw) {
         const decoded = Base64.decode(raw);
-        if (!/^\w+(:\/\/|\s*?=\s*?)\w+/m.test(decoded)) {
+        if (!SUBSCRIPTION_LINE.test(decoded)) {
             $.error(
                 `Fallback Base64 Pre-processor error: decoded line does not start with protocol`,
             );

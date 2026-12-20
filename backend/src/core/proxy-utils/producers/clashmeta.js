@@ -14,6 +14,7 @@ import {
     normalizeWebSocketEarlyDataPath,
 } from '../transport-path';
 import { ECH_DNS_FIELD } from '../ech-utils';
+import { formatNaiveHeaders, getNaiveProtocol } from '../naive';
 import $ from '@/core/app';
 import { normalizeVmessSecurity } from '../vmess-security';
 import { isValidSnellV6Psk, SNELL_V6_MODES } from '../snell';
@@ -52,7 +53,7 @@ function warnMihomoUnsupportedEchDnsFields(proxy, type) {
     );
 }
 
-export default function ClashMeta_Producer() {
+export default function ClashMeta_Producer({ forSingBox = false } = {}) {
     const type = 'ALL';
     const produce = (proxies, type, opts = {}) => {
         const list = proxies
@@ -130,7 +131,12 @@ export default function ClashMeta_Producer() {
                         `Platform Mihomo does not support Snell shadow-tls with obfs for proxy ${proxy.name}. Proxy has been filtered.`,
                     );
                     return false;
-                } else if (['juicity', 'naive'].includes(proxy.type)) {
+                } else if (proxy.type === 'juicity') {
+                    return false;
+                } else if (
+                    proxy.type === 'naive' &&
+                    !supportsMihomoNaive(proxy)
+                ) {
                     return false;
                 } else if (
                     ['ss'].includes(proxy.type) &&
@@ -212,6 +218,30 @@ export default function ClashMeta_Producer() {
                     // https://github.com/MetaCubeX/Clash.Meta/blob/Alpha/docs/config.yaml#L400
                     // https://stash.wiki/proxy-protocols/proxy-types#vmess
                     proxy.cipher = normalizeVmessSecurity(proxy.cipher);
+                } else if (proxy.type === 'naive' && !forSingBox) {
+                    proxy.protocol = getNaiveProtocol(proxy);
+                    if (proxy['extra-headers'] != null) {
+                        proxy['extra-headers'] = formatNaiveHeaders(
+                            proxy['extra-headers'],
+                        );
+                    }
+                    if (proxy['ca-str']) proxy.ca = proxy['ca-str'];
+                    delete proxy['ca-str'];
+                    delete proxy.quic;
+                    delete proxy['quic-congestion-control'];
+                    delete proxy['congestion-controller'];
+                    // QUIC changes the transport to the proxy. Targets are TCP-only.
+                    delete proxy.udp;
+                    delete proxy['udp-nameserver'];
+                    delete proxy.uot;
+                    delete proxy['udp-over-tcp'];
+                    delete proxy['udp-over-tcp-version'];
+                    delete proxy['skip-cert-verify'];
+                    delete proxy['client-fingerprint'];
+                    delete proxy.alpn;
+                    delete proxy['stream-receive-window'];
+                    delete proxy['connection-receive-window'];
+                    delete proxy['connection-rotation-interval'];
                 } else if (proxy.type === 'tuic') {
                     if (isPresent(proxy, 'alpn')) {
                         proxy.alpn = Array.isArray(proxy.alpn)
@@ -485,6 +515,32 @@ function isSupportedMihomoVersion(version, supportedVersions) {
 
     const parsed = Number(normalized);
     return Number.isInteger(parsed) && supportedVersions.includes(parsed);
+}
+
+function supportsMihomoNaive(proxy) {
+    const protocol = getNaiveProtocol(proxy);
+    if (!['https', 'quic', 'http'].includes(protocol)) return false;
+    if (protocol === 'http' && proxy['ech-opts']?.enable) return false;
+    const ca = proxy['ca-str'] || proxy.ca;
+    if (protocol !== 'http' && ca && !/-----BEGIN CERTIFICATE-----/.test(ca)) {
+        $.error(
+            `Mihomo NaiveProxy ${proxy.name} requires PEM content in ca. Proxy has been filtered.`,
+        );
+        return false;
+    }
+    for (const key of [
+        'insecure-concurrency',
+        'idle-timeout',
+        'tunnel-timeout',
+    ]) {
+        const value = proxy[key];
+        if (
+            value != null &&
+            (!/^\d+$/.test(value) || Number(value) > 2147483647)
+        )
+            return false;
+    }
+    return true;
 }
 
 function supportsMihomoSnell(proxy) {

@@ -6,6 +6,37 @@ import { UUID, parseAll, parseOne, expectSubset } from './helpers';
 
 describe('Proxy URI parser coverage', function () {
     describe('generic URIs', function () {
+        it('parses NaiveProxy HTTPS and QUIC links in Base64 subscriptions', function () {
+            const headers = 'X-Example: a:b\r\nX-Other: two';
+            const input = [
+                'naive+https://proxy.example.com#Naive%20Default',
+                'naive+quic://a%40b:p%40ss%3A%23@[2001:db8::1]:8443/?extra-headers=' +
+                    encodeURIComponent(headers) +
+                    '#QUIC',
+            ].join('\n');
+            const proxies = parseAll(Base64.encode(input));
+            expect(proxies).to.have.length(2);
+            expect(proxies[0]).to.include({
+                name: 'Naive Default',
+                type: 'naive',
+                server: 'proxy.example.com',
+                port: 443,
+                protocol: 'https',
+                tls: true,
+            });
+            expect(proxies[0]).not.to.have.property('username');
+            expect(proxies[1]).to.include({
+                name: 'QUIC',
+                type: 'naive',
+                server: '2001:db8::1',
+                port: 8443,
+                protocol: 'quic',
+                username: 'a@b',
+                password: 'p@ss:#',
+                'extra-headers': headers,
+            });
+        });
+
         it('parses HTTPS URIs with implicit default port', function () {
             const proxy = parseOne(
                 'https://alice:pa%24%24@https.example.com#HTTPS%20Default',
