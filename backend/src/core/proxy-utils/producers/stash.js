@@ -1,4 +1,5 @@
 import {
+    getUdpOverTcpOptions,
     isPresent,
     produceProxyListOutput,
     supportsShadowsocksV2rayPluginMode,
@@ -160,7 +161,9 @@ export default function Stash_Producer() {
                             proxy['extra-headers'],
                         );
                     }
-                    if (proxy.uot) proxy['udp-over-tcp'] ??= true;
+                    const { udp, uot } = getUdpOverTcpOptions(proxy);
+                    if (udp != null) proxy.udp = udp;
+                    if (uot != null) proxy['udp-over-tcp'] = uot;
                     delete proxy.uot;
                 } else if (proxy.type === 'tuic') {
                     const alpn = (

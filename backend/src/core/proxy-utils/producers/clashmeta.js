@@ -1,4 +1,5 @@
 import {
+    getUdpOverTcpOptions,
     getWireGuardAddressWithCIDR,
     isPresent,
     isTrojanGrpcH2c,
@@ -220,6 +221,13 @@ export default function ClashMeta_Producer({ forSingBox = false } = {}) {
                     proxy.cipher = normalizeVmessSecurity(proxy.cipher);
                 } else if (proxy.type === 'naive' && !forSingBox) {
                     proxy.protocol = getNaiveProtocol(proxy);
+                    // Mihomo routes UDP only when both flags are enabled.
+                    const { udp, uot, version } = getUdpOverTcpOptions(proxy);
+                    if (udp != null) proxy.udp = udp;
+                    if (uot != null) proxy['udp-over-tcp'] = uot;
+                    if (version != null)
+                        proxy['udp-over-tcp-version'] = version;
+                    delete proxy.uot;
                     if (proxy['extra-headers'] != null) {
                         proxy['extra-headers'] = formatNaiveHeaders(
                             proxy['extra-headers'],
@@ -230,12 +238,7 @@ export default function ClashMeta_Producer({ forSingBox = false } = {}) {
                     delete proxy.quic;
                     delete proxy['quic-congestion-control'];
                     delete proxy['congestion-controller'];
-                    // QUIC changes the transport to the proxy. Targets are TCP-only.
-                    delete proxy.udp;
                     delete proxy['udp-nameserver'];
-                    delete proxy.uot;
-                    delete proxy['udp-over-tcp'];
-                    delete proxy['udp-over-tcp-version'];
                     delete proxy['skip-cert-verify'];
                     delete proxy['client-fingerprint'];
                     delete proxy.alpn;
@@ -521,6 +524,8 @@ function supportsMihomoNaive(proxy) {
     const protocol = getNaiveProtocol(proxy);
     if (!['https', 'quic', 'http'].includes(protocol)) return false;
     if (protocol === 'http' && proxy['ech-opts']?.enable) return false;
+    const { version } = getUdpOverTcpOptions(proxy);
+    if (version != null && ![0, 1, 2].includes(version)) return false;
     const ca = proxy['ca-str'] || proxy.ca;
     if (protocol !== 'http' && ca && !/-----BEGIN CERTIFICATE-----/.test(ca)) {
         $.error(

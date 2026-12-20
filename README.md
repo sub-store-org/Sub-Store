@@ -187,7 +187,7 @@ Deprecated(The frontend doesn't show it, but the backend still supports it, with
 - [x] V2Ray
 - [x] V2Ray URI
 
-For NaiveProxy (`type: naive`), use `protocol: quic` or `quic: true` to select HTTP/3. HTTPS is the default. If both fields are present, `protocol` takes precedence. Sub-Store converts `extra-headers` between Mihomo's CRLF-separated string and the header maps used for Stash and sing-box. Mihomo carries only TCP destinations, including over QUIC.
+For NaiveProxy (`type: naive`), use `protocol: quic` or `quic: true` to select HTTP/3. HTTPS is the default. If both fields are present, `protocol` takes precedence.
 
 Deprecated:
 

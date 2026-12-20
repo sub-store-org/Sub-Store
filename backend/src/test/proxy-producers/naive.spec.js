@@ -26,6 +26,8 @@ describe('NaiveProxy conversion', function () {
             expect(output).to.include(endpoint);
             expect(output).not.to.have.property('tls');
             expect(output).not.to.have.property('udp');
+            expect(output).not.to.have.property('udp-over-tcp');
+            expect(output).not.to.have.property('udp-over-tcp-version');
         }
         for (const target of ['Clash', 'Shadowrocket']) {
             expect(produceInternal(target, node)).to.deep.equal([]);
@@ -36,6 +38,9 @@ describe('NaiveProxy conversion', function () {
         const proxy = {
             ...endpoint,
             protocol: 'quic',
+            udp: true,
+            'udp-over-tcp': true,
+            'udp-over-tcp-version': 2,
             'extra-headers': headerLines,
             'insecure-concurrency': 2,
             'idle-timeout': 0,
@@ -57,7 +62,7 @@ describe('NaiveProxy conversion', function () {
         }
     });
 
-    it('converts QUIC and extra headers without leaking sing-box options into Mihomo', function () {
+    it('keeps QUIC without enabling UDP routing when udp is omitted', function () {
         const proxy = {
             ...endpoint,
             quic: true,
@@ -67,21 +72,111 @@ describe('NaiveProxy conversion', function () {
             'extra-headers': headers,
         };
         expect(loadProducedYaml('Mihomo', proxy).proxies).to.deep.equal([
-            { ...endpoint, protocol: 'quic', 'extra-headers': headerLines },
+            {
+                ...endpoint,
+                protocol: 'quic',
+                'udp-over-tcp': true,
+                'udp-over-tcp-version': 2,
+                'extra-headers': headerLines,
+            },
         ]);
         const [stash] = loadProducedYaml('stash', proxy).proxies;
         expect(stash.quic).to.equal(true);
         expect(stash['congestion-controller']).to.equal('bbr2');
         expect(stash).not.to.have.property('quic-congestion-control');
         expect(stash['udp-over-tcp']).to.equal(true);
-        const [singBox] = loadProducedJson('sing-box', proxy).outbounds;
+        const parsed = ProxyUtils.parse(
+            ProxyUtils.yaml.safeDump({ proxies: [proxy] }),
+        );
+        expect(parsed[0]).not.to.have.property('udp');
+        const [singBox] = loadProducedJson('sing-box', parsed).outbounds;
         expect(singBox.quic).to.equal(true);
         expect(singBox.quic_congestion_control).to.equal('bbr2');
         expect(singBox.extra_headers).to.deep.equal(headers);
-        expect(singBox.udp_over_tcp).to.deep.equal({
+        expect(singBox).not.to.have.property('udp_over_tcp');
+    });
+
+    it('keeps Mihomo UDP routing and UoT independent on all transports', function () {
+        const options = [
+            { udp: true },
+            { 'udp-over-tcp': true },
+            { udp: false, 'udp-over-tcp': true, 'udp-over-tcp-version': 0 },
+            { udp: true, 'udp-over-tcp': false },
+            { udp: true, 'udp-over-tcp': true, 'udp-over-tcp-version': 1 },
+        ];
+        for (const protocol of ['http', 'https', 'quic']) {
+            const proxies = options.map((flags) => ({
+                ...endpoint,
+                protocol,
+                ...flags,
+            }));
+            expect(
+                loadProducedYaml('Clash.Meta', proxies).proxies,
+            ).to.deep.equal(proxies);
+        }
+    });
+
+    it('prefers explicit UoT flags over the alias and handles quoted booleans', function () {
+        const proxies = [
+            { ...endpoint, udp: true, 'udp-over-tcp': false, uot: true },
+            { ...endpoint, udp: true, 'udp-over-tcp': 'false', uot: true },
+            { ...endpoint, udp: true, uot: 'off' },
+            { ...endpoint, udp: 'false', 'udp-over-tcp': 'true' },
+            { ...endpoint, udp: false, uot: true },
+        ];
+        for (const target of ['Mihomo', 'Stash']) {
+            const output = loadProducedYaml(target, proxies).proxies;
+            expect(output.map((p) => p['udp-over-tcp'])).to.deep.equal([
+                false,
+                false,
+                false,
+                true,
+                true,
+            ]);
+            expect(output[3].udp).to.equal(false);
+            for (const proxy of output)
+                expect(proxy).not.to.have.property('uot');
+        }
+        const { outbounds } = loadProducedJson('sing-box', proxies);
+        expect(outbounds).to.have.length(proxies.length);
+        for (const outbound of outbounds)
+            expect(outbound).not.to.have.property('udp_over_tcp');
+    });
+
+    it('requires both UDP routing and UoT when converting Naive YAML to sing-box', function () {
+        const nodes = ProxyUtils.parse(`proxies:
+  - {name: UoT only, type: naive, server: 192.0.2.1, port: 443, udp-over-tcp: true}
+  - {name: UDP only, type: naive, server: 192.0.2.1, port: 443, udp: true}
+  - {name: Disabled, type: naive, server: 192.0.2.1, port: 443, udp: " off ", uot: true}
+  - {name: Enabled, type: naive, server: 192.0.2.1, port: 443, udp: "on", uot: true}`);
+        const { outbounds } = loadProducedJson('sing-box', nodes);
+        expect(outbounds).to.have.length(4);
+        for (const outbound of outbounds.slice(0, 3))
+            expect(outbound).not.to.have.property('udp_over_tcp');
+        expect(outbounds[3].udp_over_tcp).to.deep.equal({
             enabled: true,
-            version: 2,
+            version: 1,
         });
+    });
+
+    it('preserves the Mihomo UoT default and explicit alias versions in sing-box', function () {
+        const enabled = { ...endpoint, udp: true };
+        const proxies = [
+            { ...enabled, 'udp-over-tcp': true },
+            { ...enabled, 'udp-over-tcp': true, 'udp-over-tcp-version': 0 },
+            { ...enabled, uot: true, 'udp-over-tcp-version': 1 },
+            { ...enabled, uot: true, 'udp-over-tcp-version': '2' },
+        ];
+        const [, , v1, v2] = loadProducedYaml('Mihomo', proxies).proxies;
+        expect(v1['udp-over-tcp-version']).to.equal(1);
+        expect(v2['udp-over-tcp-version']).to.equal(2);
+        const { outbounds } = loadProducedJson('sing-box', proxies);
+        expect(outbounds.map((p) => p.udp_over_tcp)).to.deep.equal([
+            { enabled: true, version: 1 },
+            { enabled: true, version: 1 },
+            { enabled: true, version: 1 },
+            { enabled: true, version: 2 },
+        ]);
     });
 
     it('preserves Stash Naive options and converts them for Mihomo and sing-box', function () {
@@ -158,8 +253,11 @@ describe('NaiveProxy conversion', function () {
         const [stash] = ProxyUtils.produce(nodes, 'Stash', 'internal');
         const [singBox] = ProxyUtils.produce(nodes, 'sing-box', 'internal');
         expect(mihomo.protocol).to.equal('quic');
+        expect(mihomo['udp-over-tcp']).to.equal(true);
+        expect(mihomo).not.to.have.property('udp');
+        expect(mihomo).not.to.have.property('uot');
         expect(stash['udp-over-tcp']).to.equal(true);
-        expect(singBox.udp_over_tcp).to.equal(true);
+        expect(singBox).not.to.have.property('udp_over_tcp');
         expect(nodes).to.deep.equal([{ ...source, tls: true }]);
     });
 
@@ -181,6 +279,11 @@ describe('NaiveProxy conversion', function () {
             { 'idle-timeout': -1 },
             { 'tunnel-timeout': 2147483648 },
             { 'insecure-concurrency': 1.5 },
+            { 'udp-over-tcp-version': 3 },
+            { 'udp-over-tcp-version': [2] },
+            { 'udp-over-tcp-version': '1e0' },
+            { 'udp-over-tcp': false, 'udp-over-tcp-version': -1 },
+            { 'udp-over-tcp': true, 'udp-over-tcp-version': 'invalid' },
             { protocol: 'http', 'ech-opts': { enable: true } },
         ].map((options) => ({ ...endpoint, ...options }));
         expect(produceInternal('Mihomo', invalid)).to.deep.equal([]);

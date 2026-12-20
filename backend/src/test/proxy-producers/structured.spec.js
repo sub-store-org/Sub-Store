@@ -1167,6 +1167,40 @@ describe('Proxy structured producers', function () {
         });
     });
 
+    it('uses Mihomo UoT versions for sing-box Shadowsocks with and without ShadowTLS', function () {
+        const ss = {
+            type: 'ss',
+            name: 'SS',
+            server: 'ss.example.com',
+            port: 443,
+            cipher: 'chacha20-ietf-poly1305',
+            password: 'test',
+        };
+        const shadowTLS = {
+            plugin: 'shadow-tls',
+            'plugin-opts': { host: 'mask.example.com', version: 2 },
+        };
+        for (const plugin of [{}, shadowTLS]) {
+            for (const [options, version] of [
+                [{ 'udp-over-tcp': true }, 1],
+                [{ uot: true }, 1],
+                [{ 'udp-over-tcp': true, 'udp-over-tcp-version': '1' }, 1],
+                [{ uot: true, 'udp-over-tcp-version': 2 }, 2],
+            ]) {
+                const [outbound] = loadProducedJson('sing-box', {
+                    ...ss,
+                    ...plugin,
+                    ...options,
+                }).outbounds;
+                expect(outbound.type).to.equal('shadowsocks');
+                expect(outbound.udp_over_tcp).to.deep.equal({
+                    enabled: true,
+                    version,
+                });
+            }
+        }
+    });
+
     it('exports Shadowsocks shadow-tls plugin TLS options to sing-box', function () {
         const [proxy] = ProxyUtils.parse(`proxies:
   - name: SS ShadowTLS ALPN

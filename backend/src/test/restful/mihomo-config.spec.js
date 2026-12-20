@@ -210,7 +210,7 @@ describe('mihomo config file routes', function () {
                     content:
                         'proxies:\n' +
                         '  - {name: Supported, type: ss, server: ss.example.com, port: 8388, cipher: aes-128-gcm, password: secret}\n' +
-                        '  - {name: Naive, type: naive, server: naive.example.com, port: 443, quic: true}\n' +
+                        '  - {name: Naive, type: naive, server: naive.example.com, port: 443, quic: true, udp: true, udp-over-tcp: true, udp-over-tcp-version: 2}\n' +
                         `  - {name: Unsupported, ${juicity}}`,
                     process: [],
                 },
@@ -289,6 +289,9 @@ describe('mihomo config file routes', function () {
         expect(safeLoad(res.sent).proxies[1]).to.include({
             type: 'naive',
             protocol: 'quic',
+            udp: true,
+            'udp-over-tcp': true,
+            'udp-over-tcp-version': 2,
         });
         expect(res.sent).to.not.include('name: Unsupported');
     });

@@ -38,6 +38,7 @@ import Gist from '@/utils/gist';
 import {
     isShadowsocksOverTls,
     normalizeWireGuardInterface,
+    parseUdpFlag,
     supportsTrustTunnelClientRandomOptions,
 } from './producers/utils';
 import { doh } from '@/utils/dns';
@@ -839,7 +840,9 @@ function lastParse(proxy) {
         inferLoonRealityMlkem(proxy['xhttp-opts']?.['download-settings']);
     }
     // CONNECT-UDP and NaiveProxy UDP over TCP are opt-in.
-    if (!['h2-connect', 'naive'].includes(proxy.type) || proxy.udp != null) {
+    if (proxy.type === 'naive') {
+        if (proxy.udp != null) proxy.udp = parseUdpFlag(proxy.udp);
+    } else if (proxy.type !== 'h2-connect' || proxy.udp != null) {
         proxy.udp = ![false, 0, '0', 'false', 'off'].includes(
             typeof proxy.udp === 'string' ? proxy.udp.toLowerCase() : proxy.udp,
         );
