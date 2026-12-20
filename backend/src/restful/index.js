@@ -61,6 +61,17 @@ export default function serve() {
         const be_prefix = eval('process.env.SUB_STORE_BACKEND_PREFIX');
         const fe_be_path = eval('process.env.SUB_STORE_FRONTEND_BACKEND_PATH');
         const fe_path = eval('process.env.SUB_STORE_FRONTEND_PATH');
+        const path = getPath();
+        const fs = getFs();
+        if (fe_path) {
+            try {
+                fs.accessSync(path.join(fe_path, 'index.html'));
+            } catch (e) {
+                $.error(
+                    `[FRONTEND] index.html file not found in ${fe_path}`,
+                );
+            }
+        }
         const mergedFrontend =
             be_merge && fe_path
                 ? createFrontendStaticMiddleware(fe_path, '/index.html')
