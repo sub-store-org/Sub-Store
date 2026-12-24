@@ -125,6 +125,7 @@ export default function register($app) {
 function getEnv(req, res) {
     env.feature = env.feature || {};
     env.feature.archive = true;
+    env.feature.tags = true;
     if (ENV().isSubsCheckPro || req.query.share) {
         env.feature.share = true;
     }

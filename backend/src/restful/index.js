@@ -20,6 +20,7 @@ import registerArtifactRoutes from './artifacts';
 import registerFileRoutes from './file';
 import registerTokenRoutes from './token';
 import registerArchiveRoutes from './archives';
+import registerTagRoutes from './tags';
 import registerModuleRoutes from './module';
 import registerSyncRoutes from './sync';
 import registerDownloadRoutes from './download';
@@ -154,6 +155,7 @@ export default function serve() {
     registerFileRoutes($app);
     registerTokenRoutes($app);
     registerArchiveRoutes($app);
+    registerTagRoutes($app);
     registerModuleRoutes($app);
     registerSyncRoutes($app);
     registerNodeInfoRoutes($app);
