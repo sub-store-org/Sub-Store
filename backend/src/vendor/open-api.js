@@ -70,6 +70,10 @@ function normalizeNodeRequestHeaders(headers) {
     return Object.fromEntries(normalized);
 }
 
+function getDataBasePath() {
+    return eval('process.env.SUB_STORE_DATA_BASE_PATH') || '.';
+}
+
 export class OpenAPI {
     constructor(name = 'untitled', debug = false) {
         this.name = name;
@@ -120,8 +124,7 @@ export class OpenAPI {
             );
         if (isNode) {
             // create a json for root cache
-            const basePath =
-                eval('process.env.SUB_STORE_DATA_BASE_PATH') || '.';
+            const basePath = getDataBasePath();
             let rootPath = `${basePath}/root.json`;
             const backupRootPath = `${basePath}/root_${Date.now()}.json`;
 
@@ -185,16 +188,48 @@ export class OpenAPI {
         }
     }
 
+    writeScriptCache(data) {
+        if (isQX) return $prefs.setValueForKey(data, this.name);
+        if (isLoon || isSurge || isEgern)
+            return $persistentStore.write(data, this.name);
+        if (isGUIforCores) return $Plugins.SubStoreCache.set(this.name, data);
+    }
+
+    // Commit related cache keys together. Root keys live in a separate store.
+    writeCacheBatch(changes) {
+        const next = { ...this.cache, ...changes };
+        const data = JSON.stringify(next, null, 2);
+        if (isNode) {
+            const fs = this.node.fs;
+            const basePath = getDataBasePath();
+            // Replace the target of a data-file symlink, preserving the link.
+            const file = `${basePath}/${this.name}.json`;
+            const path = fs.existsSync(file) ? fs.realpathSync(file) : file;
+            const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
+            const mode = fs.existsSync(path)
+                ? fs.statSync(path).mode & 0o777
+                : 0o600;
+            try {
+                fs.writeFileSync(temp, data, { flag: 'wx', mode });
+                fs.renameSync(temp, path);
+            } catch (error) {
+                if (error.code !== 'EEXIST' && fs.existsSync(temp)) {
+                    fs.unlinkSync(temp);
+                }
+                throw error;
+            }
+        } else if (this.writeScriptCache(data) === false) {
+            throw new Error('Failed to persist cache');
+        }
+        this.cache = next;
+    }
+
     // store cache
     persistCache() {
         const data = JSON.stringify(this.cache, null, 2);
-        if (isQX) $prefs.setValueForKey(data, this.name);
-        if (isLoon || isSurge || isEgern)
-            $persistentStore.write(data, this.name);
-        if (isGUIforCores) $Plugins.SubStoreCache.set(this.name, data);
+        this.writeScriptCache(data);
         if (isNode) {
-            const basePath =
-                eval('process.env.SUB_STORE_DATA_BASE_PATH') || '.';
+            const basePath = getDataBasePath();
 
             this.node.fs.writeFileSync(
                 `${basePath}/${this.name}.json`,

@@ -215,7 +215,11 @@ async function updateSettings(req, res) {
                 );
             }
         }
-        $.write(newSettings, SETTINGS_KEY);
+        if (hasOwn(req.body, 'tagOrder') || hasOwn(req.body, 'customTags')) {
+            $.writeCacheBatch({ [SETTINGS_KEY]: newSettings });
+        } else {
+            $.write(newSettings, SETTINGS_KEY);
+        }
         clearLogSettingsCache();
         if (shouldRefreshArtifactStoreForSettingsPatch(req.body)) {
             // await updateAvatar();

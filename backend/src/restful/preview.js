@@ -1,3 +1,4 @@
+import { resolveCollectionSubscriptions } from '@/utils/collection-subscriptions';
 import { InternalServerError } from './errors';
 import { ProxyUtils } from '@/core/proxy-utils';
 import { findByName } from '@/utils/database';
@@ -216,20 +217,7 @@ async function compareCollection(req, res) {
 
     try {
         const allSubs = $.read(SUBS_KEY);
-        const subnames = [...collection.subscriptions];
-        let subscriptionTags = collection.subscriptionTags;
-        if (Array.isArray(subscriptionTags) && subscriptionTags.length > 0) {
-            allSubs.forEach((sub) => {
-                if (
-                    Array.isArray(sub.tag) &&
-                    sub.tag.length > 0 &&
-                    !subnames.includes(sub.name) &&
-                    sub.tag.some((tag) => subscriptionTags.includes(tag))
-                ) {
-                    subnames.push(sub.name);
-                }
-            });
-        }
+        const subnames = resolveCollectionSubscriptions(collection, allSubs);
         const results = {};
         const errors = {};
         const rawResults = {};

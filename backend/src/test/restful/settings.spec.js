@@ -120,11 +120,13 @@ describe('settings routes', function () {
     describe('validated settings', function () {
         const originalRead = $.read.bind($);
         const originalWrite = $.write.bind($);
+        const originalWriteBatch = $.writeCacheBatch;
         const originalLocate = Gist.prototype.locate;
 
         afterEach(function () {
             $.read = originalRead;
             $.write = originalWrite;
+            $.writeCacheBatch = originalWriteBatch;
             Gist.prototype.locate = originalLocate;
         });
 
@@ -133,6 +135,7 @@ describe('settings routes', function () {
                 [SETTINGS_KEY]: initialSettings,
             };
             $.read = (key) => state[key];
+            $.writeCacheBatch = (changes) => Object.assign(state, changes);
             $.write = (data, key) => {
                 state[key] = data;
                 return true;

@@ -7,6 +7,8 @@ import {
     TOKENS_KEY,
 } from '@/constants';
 import $ from '@/core/app';
+import { resolveCollectionSubscriptions } from '@/utils/collection-subscriptions';
+import isEqual from 'lodash/isEqual';
 import { RequestInvalidError } from '@/restful/errors';
 
 export const TAG_SCOPES = ['subs', 'collections', 'shares', 'files', 'artifacts'];
@@ -175,7 +177,7 @@ function arraysEqual(a, b) {
     return true;
 }
 
-function transformTagList(rawTag, transformFn) {
+function transformTagList(rawTag, transformFn, changedTags) {
     const currentTags = normalizeTagList(rawTag);
     if (currentTags.length === 0) {
         return { changed: false, nextTags: currentTags };
@@ -185,6 +187,7 @@ function transformTagList(rawTag, transformFn) {
     const seen = new Set();
     for (const tag of currentTags) {
         const mapped = transformFn(tag);
+        if (mapped !== tag) changedTags.add(tag);
         if (mapped && !seen.has(mapped)) {
             seen.add(mapped);
             nextTags.push(mapped);
@@ -195,22 +198,22 @@ function transformTagList(rawTag, transformFn) {
     return { changed, nextTags };
 }
 
-function collectUsedTagSet(stores) {
-    const used = new Set();
+function visitTags(stores, visit) {
     for (const scope of TAG_SCOPES) {
-        const items = stores[scope] || [];
-        for (const item of items) {
-            if (!item || typeof item !== 'object') continue;
-            for (const tag of normalizeTagList(item.tag)) {
-                used.add(tag);
-            }
+        for (const item of stores[scope]) {
+            for (const tag of normalizeTagList(item?.tag)) visit(tag, scope);
             if (scope === 'collections') {
-                for (const subTag of normalizeTagList(item.subscriptionTags)) {
-                    used.add(subTag);
+                for (const tag of normalizeTagList(item?.subscriptionTags)) {
+                    visit(tag, 'subscriptionTags');
                 }
             }
         }
     }
+}
+
+function collectUsedTagSet(stores) {
+    const used = new Set();
+    visitTags(stores, (tag) => used.add(tag));
     return used;
 }
 
@@ -265,22 +268,15 @@ export function getTagsSummary() {
         return summaryMap.get(tag);
     };
 
-    for (const scope of TAG_SCOPES) {
-        for (const item of stores[scope]) {
-            if (!item || typeof item !== 'object') continue;
-            for (const tag of normalizeTagList(item.tag)) {
-                const entry = ensureEntry(tag);
-                entry.count += 1;
-                entry.modules[scope] += 1;
-            }
-            if (scope === 'collections') {
-                for (const subTag of normalizeTagList(item.subscriptionTags)) {
-                    const entry = ensureEntry(subTag);
-                    entry.subscriptionTagRefs += 1;
-                }
-            }
+    visitTags(stores, (tag, scope) => {
+        const entry = ensureEntry(tag);
+        if (scope === 'subscriptionTags') {
+            entry.subscriptionTagRefs++;
+        } else {
+            entry.count++;
+            entry.modules[scope]++;
         }
-    }
+    });
 
     for (const tag of customTags) {
         ensureEntry(tag);
@@ -329,7 +325,7 @@ export function createTag({ name, tag } = {}) {
         nextSettings.tagOrder = nextTagOrder;
     }
 
-    $.write(nextSettings, SETTINGS_KEY);
+    $.writeCacheBatch({ [SETTINGS_KEY]: nextSettings });
 
     return {
         tag: normalized,
@@ -338,16 +334,92 @@ export function createTag({ name, tag } = {}) {
     };
 }
 
+// Only expose labels. A preview must never include tokens, URLs or content.
+function itemLabel(item) {
+    const displayName = item.displayName || item['display-name'];
+    return displayName && displayName !== item.name
+        ? `${displayName} (${item.name})`
+        : item.name || '';
+}
+
+function getTagImpact(before, after) {
+    const items = [];
+    for (const scope of TAG_SCOPES) {
+        if (before[scope] === after[scope]) continue;
+        after[scope].forEach((item, index) => {
+            const original = before[scope][index];
+            if (original === item) return;
+            const detail = { scope, name: itemLabel(item) };
+            if (
+                scope === 'collections' &&
+                original.subscriptionTags !== item.subscriptionTags
+            ) {
+                detail.subscriptionTags = true;
+            }
+            items.push(detail);
+        });
+    }
+
+    // A collection that only watches the *target* can gain members too.
+    const collections = [];
+    const labels = new Map(
+        after.subs.filter(Boolean).map((sub) => [sub.name, itemLabel(sub)]),
+    );
+    const label = (name) => labels.get(name) || name;
+    after.collections.forEach((collection, index) => {
+        if (!collection) return;
+        const old = before.collections[index];
+        if (
+            before.subs === after.subs &&
+            old.subscriptionTags === collection.subscriptionTags
+        )
+            return;
+        if (
+            !old.subscriptionTags?.length &&
+            !collection.subscriptionTags?.length
+        )
+            return;
+
+        const previous = new Set(
+            resolveCollectionSubscriptions(old, before.subs),
+        );
+        const current = new Set(
+            resolveCollectionSubscriptions(collection, after.subs),
+        );
+        const added = [...current].filter((name) => !previous.has(name));
+        const removed = [...previous].filter((name) => !current.has(name));
+        if (!added.length && !removed.length) return;
+
+        const shares = after.shares
+            .filter(
+                (share) =>
+                    share?.type === 'col' && share.name === collection.name,
+            )
+            .map(itemLabel);
+        collections.push({
+            name: itemLabel(collection),
+            added: added.map(label),
+            removed: removed.map(label),
+            shares,
+        });
+    });
+    return { items, collections };
+}
+
 function applyTagMutation({
     scopes,
     transformFn,
     updateCustomTagsFn,
     updateTagOrderFn,
+    preview,
+    expectedImpact,
 }) {
-    const stores = loadAllStores();
+    const before = loadAllStores();
+    const stores = { ...before };
     const scopeSet = new Set(scopes);
     const shouldSyncSubscriptionTags = scopeSet.has('subs');
-    const modifiedScopes = new Set();
+    const changes = {};
+    const changedTags = new Set();
 
     const updatedCounts = {
         subs: 0,
@@ -385,6 +457,7 @@ function applyTagMutation({
                 const { changed, nextTags } = transformTagList(
                     item.tag,
                     transformFn,
+                    changedTags,
                 );
                 if (changed) {
                     nextItem = {
@@ -400,6 +473,7 @@ function applyTagMutation({
                 const { changed, nextTags } = transformTagList(
                     item.subscriptionTags,
                     transformFn,
+                    changedTags,
                 );
                 if (changed) {
                     nextItem = {
@@ -421,7 +495,7 @@ function applyTagMutation({
 
         if (scopeChanged) {
             stores[scope] = nextList;
-            modifiedScopes.add(scope);
+            changes[SCOPE_KEY_MAP[scope]] = nextList;
         }
     }
 
@@ -437,38 +511,51 @@ function applyTagMutation({
             : currentCustomTags;
     const customTagsChanged = !arraysEqual(currentCustomTags, nextCustomTags);
 
+    if (customTagsChanged) {
+        const retained = new Set(nextCustomTags);
+        for (const tag of currentCustomTags) {
+            if (!retained.has(tag)) changedTags.add(tag);
+        }
+    }
     const remainingTags = new Set([...usedInStores, ...nextCustomTags]);
     const currentTagOrder = normalizeTagOrder(settings.tagOrder);
-    const nextTagOrder = updateTagOrderFn(currentTagOrder, remainingTags);
-    const tagOrderChanged =
-        Array.isArray(settings.tagOrder) &&
-        !arraysEqual(currentTagOrder, nextTagOrder);
-
-    for (const scope of modifiedScopes) {
-        $.write(stores[scope], SCOPE_KEY_MAP[scope]);
-    }
+    const nextTagOrder = changedTags.size
+        ? updateTagOrderFn(currentTagOrder, remainingTags, changedTags)
+        : currentTagOrder;
+    const tagOrderChanged = !arraysEqual(currentTagOrder, nextTagOrder);
 
     if (customTagsChanged || tagOrderChanged) {
         const nextSettings = { ...settings };
-        if (customTagsChanged) {
-            nextSettings.customTags = nextCustomTags;
-        }
-        if (tagOrderChanged) {
-            nextSettings.tagOrder = nextTagOrder;
-        }
-        $.write(nextSettings, SETTINGS_KEY);
+        if (customTagsChanged) nextSettings.customTags = nextCustomTags;
+        if (tagOrderChanged) nextSettings.tagOrder = nextTagOrder;
+        changes[SETTINGS_KEY] = nextSettings;
     }
+
+    if (preview || expectedImpact !== undefined) {
+        const impact = getTagImpact(before, stores);
+        if (preview) return { impact };
+        if (!isEqual(impact, expectedImpact)) {
+            throw new RequestInvalidError(
+                'TAG_IMPACT_CHANGED',
+                '受影响的条目已变化，请重新查看后再提交',
+            );
+        }
+    }
+    if (Object.keys(changes).length) $.writeCacheBatch(changes);
 
     return {
         scopes,
         updatedCounts,
         totalUpdated,
-        tagOrder: tagOrderChanged ? nextTagOrder : currentTagOrder,
-        customTags: customTagsChanged ? nextCustomTags : currentCustomTags,
+        tagOrder: nextTagOrder,
+        customTags: nextCustomTags,
     };
 }
 
-export function renameTag({ from, to, scopes }) {
+export function renameTag(
+    { from, to, scopes, expectedImpact },
+    preview = false,
+) {
     const normalizedFrom = normalizeTagName(from);
     if (!normalizedFrom) {
         throw new RequestInvalidError('INVALID_TAG_NAME', '原标签名称不能为空');
@@ -484,6 +571,8 @@ export function renameTag({ from, to, scopes }) {
 
     const result = applyTagMutation({
         scopes: normalizedScopes,
+        preview,
+        expectedImpact,
         transformFn: (tag) => (tag === normalizedFrom ? normalizedTo : tag),
         updateCustomTagsFn: (currentCustomTags) => {
             if (!currentCustomTags.includes(normalizedFrom)) {
@@ -530,7 +619,10 @@ export function renameTag({ from, to, scopes }) {
     };
 }
 
-export function mergeTags({ sources, target, scopes }) {
+export function mergeTags(
+    { sources, target, scopes, expectedImpact },
+    preview = false,
+) {
     const normalizedTarget = validateTargetTagName(target, '目标标签名称');
     if (!Array.isArray(sources)) {
         throw new RequestInvalidError(
@@ -552,6 +644,8 @@ export function mergeTags({ sources, target, scopes }) {
 
     const result = applyTagMutation({
         scopes: normalizedScopes,
+        preview,
+        expectedImpact,
         transformFn: (tag) => (sourceSet.has(tag) ? normalizedTarget : tag),
         updateCustomTagsFn: (currentCustomTags, usedInStores) => {
             const hadSourceInCustom = currentCustomTags.some((tag) =>
@@ -569,13 +663,13 @@ export function mergeTags({ sources, target, scopes }) {
             }
             return filtered;
         },
-        updateTagOrderFn: (currentOrder, remainingTags) => {
+        updateTagOrderFn: (currentOrder, remainingTags, changedTags) => {
             if (currentOrder.length === 0) {
                 return currentOrder;
             }
 
             const removedSourceSet = new Set(
-                normalizedSources.filter((tag) => !remainingTags.has(tag)),
+                [...changedTags].filter((tag) => !remainingTags.has(tag)),
             );
             let firstRemovedIndex = -1;
             const nextOrder = [];
@@ -602,7 +696,7 @@ export function mergeTags({ sources, target, scopes }) {
                     nextOrder.splice(insertIndex, 0, normalizedTarget);
                 } else {
                     const firstSourceIndex = currentOrder.findIndex((tag) =>
-                        sourceSet.has(tag),
+                        changedTags.has(tag),
                     );
                     if (firstSourceIndex !== -1) {
                         const insertIndex = Math.min(
@@ -626,7 +720,10 @@ export function mergeTags({ sources, target, scopes }) {
     };
 }
 
-export function deleteTags({ tags, tag, scopes }) {
+export function deleteTags(
+    { tags, tag, scopes, expectedImpact },
+    preview = false,
+) {
     const rawTags = tags !== undefined ? tags : tag !== undefined ? [tag] : [];
     const normalizedTags = normalizeTagList(rawTags);
     if (normalizedTags.length === 0) {
@@ -640,17 +737,21 @@ export function deleteTags({ tags, tag, scopes }) {
 
     const result = applyTagMutation({
         scopes: normalizedScopes,
+        preview,
+        expectedImpact,
         transformFn: (itemTag) => (deleteSet.has(itemTag) ? null : itemTag),
         updateCustomTagsFn: (currentCustomTags) => {
-            return currentCustomTags.filter((itemTag) => !deleteSet.has(itemTag));
+            return currentCustomTags.filter(
+                (itemTag) => !deleteSet.has(itemTag),
+            );
         },
-        updateTagOrderFn: (currentOrder, remainingTags) => {
+        updateTagOrderFn: (currentOrder, remainingTags, changedTags) => {
             if (currentOrder.length === 0) {
                 return currentOrder;
             }
             return currentOrder.filter(
                 (itemTag) =>
-                    !deleteSet.has(itemTag) || remainingTags.has(itemTag),
+                    !changedTags.has(itemTag) || remainingTags.has(itemTag),
             );
         },
     });
@@ -671,13 +772,9 @@ export function updateTagOrder(tagOrder) {
     }
     const normalizedOrder = normalizeTagOrder(tagOrder, { strict: true });
     const settings = $.read(SETTINGS_KEY) || {};
-    $.write(
-        {
-            ...settings,
-            tagOrder: normalizedOrder,
-        },
-        SETTINGS_KEY,
-    );
+    $.writeCacheBatch({
+        [SETTINGS_KEY]: { ...settings, tagOrder: normalizedOrder },
+    });
 
     return {
         tagOrder: normalizedOrder,

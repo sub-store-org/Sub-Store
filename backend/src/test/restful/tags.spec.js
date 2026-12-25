@@ -16,9 +16,7 @@ import {
 let $;
 let registerMiscRoutes;
 let registerTagRoutes;
-let originalRead;
-let originalWrite;
-let state;
+let originalCache;
 let tempDir;
 let previousDataBasePath;
 
@@ -101,12 +99,11 @@ describe('tag management routes', function () {
         ({ default: registerTagRoutes } = require('@/restful/tags'));
         ({ default: registerMiscRoutes } = require('@/restful/miscs'));
 
-        originalRead = $.read.bind($);
-        originalWrite = $.write.bind($);
+        originalCache = $.cache;
     });
 
     beforeEach(function () {
-        state = {
+        $.cache = {
             [SETTINGS_KEY]: {
                 tagOrder: ['vip', 'hk', 'jp'],
             },
@@ -145,23 +142,178 @@ describe('tag management routes', function () {
             [FILES_KEY]: [{ name: 'file-1', tag: ['hk'] }],
             [ARTIFACTS_KEY]: [{ name: 'art-1', tag: ['jp', 'sync'] }],
         };
-
-        $.read = (key) => state[key];
-        $.write = (data, key) => {
-            state[key] = data;
-            return true;
-        };
     });
 
     after(function () {
-        $.read = originalRead;
-        $.write = originalWrite;
+        $.cache = originalCache;
         if (previousDataBasePath === undefined) {
             delete process.env.SUB_STORE_DATA_BASE_PATH;
         } else {
             process.env.SUB_STORE_DATA_BASE_PATH = previousDataBasePath;
         }
         fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    function post(action, body) {
+        const path = `/api/tags/${action}`;
+        const res = createResponse(path);
+        getHandler(registerTagRoutes, 'POST', path)({ body }, res);
+        return res;
+    }
+
+    it('leaves disk and memory unchanged if the atomic replacement fails', function () {
+        const dataPath = path.join(tempDir, 'sub-store.json');
+        const saved = JSON.stringify($.cache);
+        fs.writeFileSync(dataPath, saved);
+        const originalFs = $.node.fs;
+        let attempts = 0;
+        $.node.fs = {
+            ...fs,
+            renameSync() {
+                attempts++;
+                throw new Error('simulated disk error');
+            },
+        };
+        try {
+            const res = post('rename', { from: 'hk', to: 'new' });
+            expect(res.statusCode).to.equal(500);
+            expect(attempts).to.equal(1);
+            expect(JSON.stringify($.cache)).to.equal(saved);
+            expect(fs.readFileSync(dataPath, 'utf8')).to.equal(saved);
+            expect(fs.readdirSync(tempDir).filter((f) => f.endsWith('.tmp'))).to
+                .be.empty;
+        } finally {
+            $.node.fs = originalFs;
+        }
+
+        const res = post('rename', { from: 'hk', to: 'new' });
+        expect(res.body.status).to.equal('success');
+        expect(JSON.parse(fs.readFileSync(dataPath, 'utf8'))).to.deep.equal(
+            $.cache,
+        );
+    });
+
+    it('preserves data-file symlinks and permissions on replacement', function () {
+        if (process.platform === 'win32') this.skip();
+        const file = path.join(tempDir, 'sub-store.json');
+        const target = path.join(tempDir, 'target.json');
+        fs.writeFileSync(target, JSON.stringify($.cache), { mode: 0o600 });
+        fs.rmSync(file, { force: true });
+        fs.symlinkSync(target, file);
+        try {
+            const res = post('rename', { from: 'hk', to: 'new' });
+            expect(res.body.status).to.equal('success');
+            expect(fs.readlinkSync(file)).to.equal(target);
+            expect(fs.statSync(target).mode & 0o777).to.equal(0o600);
+            expect(JSON.parse(fs.readFileSync(target, 'utf8'))).to.deep.equal(
+                $.cache,
+            );
+        } finally {
+            fs.unlinkSync(file);
+        }
+    });
+
+    it('only positions a scoped merge relative to sources actually changed', function () {
+        $.cache[SETTINGS_KEY].tagOrder = ['vip', 'absent', 'hk', 'jp'];
+        const res = post('merge', {
+            sources: ['hk', 'absent', 'jp'],
+            target: 'new',
+            scopes: ['artifacts'],
+        });
+        expect(res.body.data.totalUpdated).to.equal(1);
+        expect(res.body.data.tagOrder).to.deep.equal([
+            'vip',
+            'absent',
+            'hk',
+            'jp',
+            'new',
+        ]);
+    });
+
+    it('does not change global order on a scoped no-op', function () {
+        for (const [action, payload] of [
+            ['rename', { from: 'hk', to: 'legacy' }],
+            ['merge', { sources: ['hk'], target: 'legacy' }],
+            ['delete', { tags: ['hk'] }],
+        ]) {
+            const before = $.cache;
+            const res = post(action, { ...payload, scopes: ['artifacts'] });
+            expect(res.body.data.totalUpdated).to.equal(0);
+            expect(res.body.data.tagOrder).to.deep.equal(['vip', 'hk', 'jp']);
+            expect($.cache).to.equal(before);
+        }
+    });
+
+    it('previews target-only collection and share changes, then rejects a stale preview', function () {
+        $.cache[COLLECTIONS_KEY] = [
+            { name: 'target', subscriptionTags: ['jp'] },
+            {
+                name: 'manual',
+                subscriptionTags: ['jp'],
+                subscriptions: ['sub-1'],
+            },
+            { name: 'both', subscriptionTags: ['hk', 'jp'] },
+        ];
+        $.cache[TOKENS_KEY].push({
+            name: 'target',
+            type: 'col',
+            token: 'private',
+        });
+        const body = { action: 'merge', sources: ['hk'], target: 'jp' };
+        const before = JSON.stringify($.cache);
+        const preview = post('preview', body).body.data;
+        expect(JSON.stringify($.cache)).to.equal(before);
+        expect(preview.collections).to.deep.equal([
+            {
+                name: 'target',
+                added: ['sub-1'],
+                removed: [],
+                shares: ['target'],
+            },
+        ]);
+        expect(preview.items).to.deep.include({
+            scope: 'collections',
+            name: 'both',
+            subscriptionTags: true,
+        });
+        expect(JSON.stringify(preview)).not.to.include('private');
+        expect(JSON.stringify(preview)).not.to.include('tok-1');
+
+        $.cache[TOKENS_KEY].push({
+            name: 'target',
+            type: 'col',
+            token: 'second',
+        });
+        const stale = post('merge', { ...body, expectedImpact: preview });
+        expect(stale.body.error.code).to.equal('TAG_IMPACT_CHANGED');
+        expect($.cache[SUBS_KEY][0].tag).to.deep.equal(['hk', 'vip']);
+
+        const updated = post('preview', body).body.data;
+        expect(updated.collections[0].shares).to.have.length(2);
+        const result = post('merge', { ...body, expectedImpact: updated });
+        expect(result.body.data.totalUpdated).to.equal(updated.items.length);
+        expect($.cache[SUBS_KEY][0].tag).to.deep.equal(['jp', 'vip']);
+    });
+
+    it('previews legacy strings, removed members and unchanged membership on rename', function () {
+        $.cache[SUBS_KEY][2].tag = 'hk, legacy';
+        const deletion = post('preview', { action: 'delete', tags: ['hk'] })
+            .body.data;
+        expect(deletion.items).to.deep.include({
+            scope: 'subs',
+            name: 'sub-3',
+        });
+        expect(deletion.collections[0].removed).to.deep.equal(['sub-1']);
+        const rename = post('preview', {
+            action: 'rename',
+            from: 'jp',
+            to: 'japan',
+        });
+        expect(rename.body.data.collections).to.deep.equal([]);
+        expect(post('preview', { action: 'unknown' }).statusCode).to.equal(400);
+        expect(post('preview', { action: ['rename'] }).statusCode).to.equal(
+            400,
+        );
     });
 
     it('exposes env.feature.tags = true', function () {
@@ -230,13 +382,13 @@ describe('tag management routes', function () {
         expect(res.body.data.totalUpdated).to.equal(5);
         expect(res.body.data.tagOrder).to.deep.equal(['vip', 'hongkong', 'jp']);
 
-        expect(state[SUBS_KEY][0].tag).to.deep.equal(['hongkong', 'vip']);
-        expect(state[COLLECTIONS_KEY][0].tag).to.deep.equal(['hongkong']);
-        expect(state[COLLECTIONS_KEY][0].subscriptionTags).to.deep.equal([
+        expect($.cache[SUBS_KEY][0].tag).to.deep.equal(['hongkong', 'vip']);
+        expect($.cache[COLLECTIONS_KEY][0].tag).to.deep.equal(['hongkong']);
+        expect($.cache[COLLECTIONS_KEY][0].subscriptionTags).to.deep.equal([
             'hongkong',
             'jp',
         ]);
-        expect(state[TOKENS_KEY][0]).to.deep.equal({
+        expect($.cache[TOKENS_KEY][0]).to.deep.equal({
             token: 'tok-1',
             type: 'sub',
             name: 'sub-1',
@@ -246,7 +398,7 @@ describe('tag management routes', function () {
             count: 10,
             usedCount: 3,
         });
-        expect(state[TOKENS_KEY][1]).to.deep.equal({
+        expect($.cache[TOKENS_KEY][1]).to.deep.equal({
             token: 'tok-2',
             type: 'sub',
             name: 'sub-2',
@@ -254,8 +406,8 @@ describe('tag management routes', function () {
             createdAt: 1700000001000,
             exp: 1800000000000,
         });
-        expect(state[FILES_KEY][0].tag).to.deep.equal(['hongkong']);
-        expect(state[SETTINGS_KEY].tagOrder).to.deep.equal([
+        expect($.cache[FILES_KEY][0].tag).to.deep.equal(['hongkong']);
+        expect($.cache[SETTINGS_KEY].tagOrder).to.deep.equal([
             'vip',
             'hongkong',
             'jp',
@@ -273,9 +425,9 @@ describe('tag management routes', function () {
         handler({ body: { from: 'hk', to: 'vip' } }, res);
 
         expect(res.body.status).to.equal('success');
-        expect(state[SUBS_KEY][0].tag).to.deep.equal(['vip']);
-        expect(state[TOKENS_KEY][0].tag).to.deep.equal(['vip']);
-        expect(state[SETTINGS_KEY].tagOrder).to.deep.equal(['vip', 'jp']);
+        expect($.cache[SUBS_KEY][0].tag).to.deep.equal(['vip']);
+        expect($.cache[TOKENS_KEY][0].tag).to.deep.equal(['vip']);
+        expect($.cache[SETTINGS_KEY].tagOrder).to.deep.equal(['vip', 'jp']);
     });
 
     it('supports scoped rename without touching other modules and keeps source tag in tagOrder if still used', function () {
@@ -300,14 +452,14 @@ describe('tag management routes', function () {
             files: 0,
             artifacts: 0,
         });
-        expect(state[SUBS_KEY][0].tag).to.deep.equal(['hk', 'vip']);
-        expect(state[COLLECTIONS_KEY][0].tag).to.deep.equal(['hk']);
-        expect(state[COLLECTIONS_KEY][0].subscriptionTags).to.deep.equal([
+        expect($.cache[SUBS_KEY][0].tag).to.deep.equal(['hk', 'vip']);
+        expect($.cache[COLLECTIONS_KEY][0].tag).to.deep.equal(['hk']);
+        expect($.cache[COLLECTIONS_KEY][0].subscriptionTags).to.deep.equal([
             'hk',
             'jp',
         ]);
-        expect(state[TOKENS_KEY][0].tag).to.deep.equal(['share-hk', 'vip']);
-        expect(state[SETTINGS_KEY].tagOrder).to.deep.equal([
+        expect($.cache[TOKENS_KEY][0].tag).to.deep.equal(['share-hk', 'vip']);
+        expect($.cache[SETTINGS_KEY].tagOrder).to.deep.equal([
             'vip',
             'hk',
             'share-hk',
@@ -329,9 +481,9 @@ describe('tag management routes', function () {
         );
 
         expect(res.body.status).to.equal('success');
-        expect(state[SUBS_KEY][0].tag).to.deep.equal(['sub-hk', 'vip']);
-        expect(state[COLLECTIONS_KEY][0].tag).to.deep.equal(['hk']);
-        expect(state[COLLECTIONS_KEY][0].subscriptionTags).to.deep.equal([
+        expect($.cache[SUBS_KEY][0].tag).to.deep.equal(['sub-hk', 'vip']);
+        expect($.cache[COLLECTIONS_KEY][0].tag).to.deep.equal(['hk']);
+        expect($.cache[COLLECTIONS_KEY][0].subscriptionTags).to.deep.equal([
             'sub-hk',
             'jp',
         ]);
@@ -349,16 +501,16 @@ describe('tag management routes', function () {
 
         expect(res.statusCode).to.equal(200);
         expect(res.body.status).to.equal('success');
-        expect(state[SUBS_KEY][0].tag).to.deep.equal(['asia', 'vip']);
-        expect(state[SUBS_KEY][1].tag).to.deep.equal(['asia']);
-        expect(state[COLLECTIONS_KEY][0].tag).to.deep.equal(['asia']);
-        expect(state[COLLECTIONS_KEY][0].subscriptionTags).to.deep.equal([
+        expect($.cache[SUBS_KEY][0].tag).to.deep.equal(['asia', 'vip']);
+        expect($.cache[SUBS_KEY][1].tag).to.deep.equal(['asia']);
+        expect($.cache[COLLECTIONS_KEY][0].tag).to.deep.equal(['asia']);
+        expect($.cache[COLLECTIONS_KEY][0].subscriptionTags).to.deep.equal([
             'asia',
         ]);
-        expect(state[TOKENS_KEY][0].tag).to.deep.equal(['asia', 'vip']);
-        expect(state[FILES_KEY][0].tag).to.deep.equal(['asia']);
-        expect(state[ARTIFACTS_KEY][0].tag).to.deep.equal(['asia', 'sync']);
-        expect(state[SETTINGS_KEY].tagOrder).to.deep.equal(['vip', 'asia']);
+        expect($.cache[TOKENS_KEY][0].tag).to.deep.equal(['asia', 'vip']);
+        expect($.cache[FILES_KEY][0].tag).to.deep.equal(['asia']);
+        expect($.cache[ARTIFACTS_KEY][0].tag).to.deep.equal(['asia', 'sync']);
+        expect($.cache[SETTINGS_KEY].tagOrder).to.deep.equal(['vip', 'asia']);
     });
 
     it('deletes tags globally and cleans tagOrder', function () {
@@ -373,15 +525,15 @@ describe('tag management routes', function () {
 
         expect(res.statusCode).to.equal(200);
         expect(res.body.status).to.equal('success');
-        expect(state[SUBS_KEY][0].tag).to.deep.equal(['vip']);
-        expect(state[COLLECTIONS_KEY][0].tag).to.deep.equal([]);
-        expect(state[COLLECTIONS_KEY][0].subscriptionTags).to.deep.equal([
+        expect($.cache[SUBS_KEY][0].tag).to.deep.equal(['vip']);
+        expect($.cache[COLLECTIONS_KEY][0].tag).to.deep.equal([]);
+        expect($.cache[COLLECTIONS_KEY][0].subscriptionTags).to.deep.equal([
             'jp',
         ]);
-        expect(state[TOKENS_KEY][0].tag).to.deep.equal(['vip']);
-        expect(state[TOKENS_KEY][1].tag).to.deep.equal([]);
-        expect(state[FILES_KEY][0].tag).to.deep.equal([]);
-        expect(state[SETTINGS_KEY].tagOrder).to.deep.equal(['vip', 'jp']);
+        expect($.cache[TOKENS_KEY][0].tag).to.deep.equal(['vip']);
+        expect($.cache[TOKENS_KEY][1].tag).to.deep.equal([]);
+        expect($.cache[FILES_KEY][0].tag).to.deep.equal([]);
+        expect($.cache[SETTINGS_KEY].tagOrder).to.deep.equal(['vip', 'jp']);
     });
 
     it('keeps a deleted tag in tagOrder when scoped deletion leaves it used elsewhere', function () {
@@ -395,9 +547,9 @@ describe('tag management routes', function () {
         handler({ body: { tag: 'hk', scopes: ['files'] } }, res);
 
         expect(res.body.status).to.equal('success');
-        expect(state[FILES_KEY][0].tag).to.deep.equal([]);
-        expect(state[SUBS_KEY][0].tag).to.deep.equal(['hk', 'vip']);
-        expect(state[SETTINGS_KEY].tagOrder).to.deep.equal(['vip', 'hk', 'jp']);
+        expect($.cache[FILES_KEY][0].tag).to.deep.equal([]);
+        expect($.cache[SUBS_KEY][0].tag).to.deep.equal(['hk', 'vip']);
+        expect($.cache[SETTINGS_KEY].tagOrder).to.deep.equal(['vip', 'hk', 'jp']);
     });
 
     it('updates tagOrder via POST /api/tags/order and normalizes duplicates', function () {
@@ -413,7 +565,7 @@ describe('tag management routes', function () {
         expect(res.statusCode).to.equal(200);
         expect(res.body.status).to.equal('success');
         expect(res.body.data.tagOrder).to.deep.equal(['jp', 'vip', 'hk']);
-        expect(state[SETTINGS_KEY].tagOrder).to.deep.equal(['jp', 'vip', 'hk']);
+        expect($.cache[SETTINGS_KEY].tagOrder).to.deep.equal(['jp', 'vip', 'hk']);
     });
 
     it('rejects invalid requests with 400 status', function () {
@@ -502,8 +654,8 @@ describe('tag management routes', function () {
         const r1 = createResponse('/api/tags/rename');
         renameHandler({ body: { from: 'backup', to: 'cold' } }, r1);
         expect(r1.statusCode).to.equal(200);
-        expect(state[SETTINGS_KEY].customTags).to.deep.equal(['cold']);
-        expect(state[SETTINGS_KEY].tagOrder).to.deep.equal([
+        expect($.cache[SETTINGS_KEY].customTags).to.deep.equal(['cold']);
+        expect($.cache[SETTINGS_KEY].tagOrder).to.deep.equal([
             'vip',
             'hk',
             'jp',
@@ -517,8 +669,8 @@ describe('tag management routes', function () {
         const m1 = createResponse('/api/tags/merge');
         mergeHandler({ body: { sources: ['cold', 'temp'], target: 'pool' } }, m1);
         expect(m1.statusCode).to.equal(200);
-        expect(state[SETTINGS_KEY].customTags).to.deep.equal(['pool']);
-        expect(state[SETTINGS_KEY].tagOrder).to.deep.equal([
+        expect($.cache[SETTINGS_KEY].customTags).to.deep.equal(['pool']);
+        expect($.cache[SETTINGS_KEY].tagOrder).to.deep.equal([
             'vip',
             'hk',
             'jp',
@@ -528,7 +680,7 @@ describe('tag management routes', function () {
         const d1 = createResponse('/api/tags/delete');
         deleteHandler({ body: { tags: ['pool'] } }, d1);
         expect(d1.statusCode).to.equal(200);
-        expect(state[SETTINGS_KEY].customTags).to.deep.equal([]);
-        expect(state[SETTINGS_KEY].tagOrder).to.deep.equal(['vip', 'hk', 'jp']);
+        expect($.cache[SETTINGS_KEY].customTags).to.deep.equal([]);
+        expect($.cache[SETTINGS_KEY].tagOrder).to.deep.equal(['vip', 'hk', 'jp']);
     });
 });

@@ -11,6 +11,7 @@ import {
 
 export default function register($app) {
     $app.route('/api/tags').get(handleGetTags).post(handleCreateTag);
+    $app.post('/api/tags/preview', handlePreviewTag);
     $app.post('/api/tags/rename', handleRenameTag);
     $app.post('/api/tags/merge', handleMergeTags);
     $app.post('/api/tags/delete', handleDeleteTags);
@@ -45,6 +46,35 @@ function handleCreateTag(req, res) {
         success(res, result, 201);
     } catch (error) {
         handleError(res, error, 'FAILED_TO_CREATE_TAG', 'Failed to create tag');
+    }
+}
+
+function handlePreviewTag(req, res) {
+    try {
+        const { action } = req.body || {};
+        const mutations = {
+            rename: renameTag,
+            merge: mergeTags,
+            delete: deleteTags,
+        };
+        if (
+            typeof action !== 'string' ||
+            !Object.prototype.hasOwnProperty.call(mutations, action)
+        ) {
+            throw new RequestInvalidError(
+                'INVALID_TAG_OPERATION',
+                '无效的标签操作',
+            );
+        }
+        const { impact } = mutations[action](req.body, true);
+        success(res, impact);
+    } catch (error) {
+        handleError(
+            res,
+            error,
+            'FAILED_TO_PREVIEW_TAGS',
+            'Failed to preview tags',
+        );
     }
 }
 

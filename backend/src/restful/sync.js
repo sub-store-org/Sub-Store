@@ -1,3 +1,4 @@
+import { resolveCollectionSubscriptions } from '@/utils/collection-subscriptions';
 import $ from '@/core/app';
 import {
     ARTIFACTS_KEY,
@@ -543,20 +544,7 @@ async function produceArtifact({
         const allCols = $.read(COLLECTIONS_KEY);
         const collection = findByName(allCols, name);
         if (!collection) throw new Error(`找不到组合订阅 ${name}`);
-        const subnames = [...collection.subscriptions];
-        let subscriptionTags = collection.subscriptionTags;
-        if (Array.isArray(subscriptionTags) && subscriptionTags.length > 0) {
-            allSubs.forEach((sub) => {
-                if (
-                    Array.isArray(sub.tag) &&
-                    sub.tag.length > 0 &&
-                    !subnames.includes(sub.name) &&
-                    sub.tag.some((tag) => subscriptionTags.includes(tag))
-                ) {
-                    subnames.push(sub.name);
-                }
-            });
-        }
+        const subnames = resolveCollectionSubscriptions(collection, allSubs);
         const collectionIgnoreFailedRemoteSub = resolveIgnoreFailedRemoteSubMode(
             ignoreFailedRemoteSub,
             collection.ignoreFailedRemoteSub,
@@ -1142,7 +1130,8 @@ function shouldSyncArtifact(artifact, { skipCronArtifacts = false } = {}) {
 
 async function syncArtifacts(options = {}) {
     $.info('开始同步所有远程配置...');
-    const allArtifacts = $.read(ARTIFACTS_KEY);
+    // Generation and upload may overlap edits. Don't mutate the live records.
+    const allArtifacts = $.read(ARTIFACTS_KEY).map((item) => ({ ...item }));
     const files = {};
 
     try {
@@ -1276,7 +1265,30 @@ async function syncArtifacts(options = {}) {
             invalid,
         });
 
-        $.write(allArtifacts, ARTIFACTS_KEY);
+        const completed = new Set([...uploaded, ...producedWithoutUpload]);
+        const results = new Map(
+            allArtifacts
+                .filter((item) => completed.has(item.name))
+                .map((item) => [item.name, item]),
+        );
+        const latest = $.read(ARTIFACTS_KEY);
+        const next = latest.map((item) => {
+            const result = results.get(item.name);
+            if (
+                !result ||
+                result.source !== item.source ||
+                result.type !== item.type
+            ) {
+                return item;
+            }
+            const patched = { ...item, updated: result.updated };
+            if (result.url) patched.url = result.url;
+            else delete patched.url;
+            return patched;
+        });
+        if (next.some((item, index) => item !== latest[index])) {
+            $.write(next, ARTIFACTS_KEY);
+        }
         $.info('同步配置执行完成');
 
         if (invalid.length > 0) {
