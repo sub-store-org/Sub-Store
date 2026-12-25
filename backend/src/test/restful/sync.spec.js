@@ -426,6 +426,23 @@ describe('sync routes', function () {
         expect(state[ARTIFACTS_KEY][0]).to.not.have.property('url');
     });
 
+    it('only patches sync results when the artifact list changes during sync all', async function () {
+        const { syncArtifacts } = require('@/restful/sync');
+        const artifact = state[ARTIFACTS_KEY][0];
+        state[ARTIFACTS_KEY].push({ ...artifact, name: 'removed' });
+        const pending = syncArtifacts();
+        const created = { ...artifact, name: 'new' };
+        state[ARTIFACTS_KEY] = [created, { ...artifact, tag: ['renamed'] }];
+        await pending;
+
+        expect(state[ARTIFACTS_KEY]).to.have.length(2);
+        expect(state[ARTIFACTS_KEY][0]).to.equal(created);
+        const synced = state[ARTIFACTS_KEY][1];
+        expect(synced.tag).to.deep.equal(['renamed']);
+        expect(synced.updated).to.be.greaterThan(artifact.updated);
+        expect(synced).not.to.have.property('url');
+    });
+
     it('preserves artifact edits made while a single artifact sync is running', async function () {
         const startedAt = new Date().getTime();
         let artifactReads = 0;

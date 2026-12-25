@@ -120,11 +120,13 @@ describe('settings routes', function () {
     describe('validated settings', function () {
         const originalRead = $.read.bind($);
         const originalWrite = $.write.bind($);
+        const originalWriteBatch = $.writeCacheBatch;
         const originalLocate = Gist.prototype.locate;
 
         afterEach(function () {
             $.read = originalRead;
             $.write = originalWrite;
+            $.writeCacheBatch = originalWriteBatch;
             Gist.prototype.locate = originalLocate;
         });
 
@@ -133,6 +135,7 @@ describe('settings routes', function () {
                 [SETTINGS_KEY]: initialSettings,
             };
             $.read = (key) => state[key];
+            $.writeCacheBatch = (changes) => Object.assign(state, changes);
             $.write = (data, key) => {
                 state[key] = data;
                 return true;
@@ -278,6 +281,50 @@ describe('settings routes', function () {
 
             expect(res.body.status).to.equal('failed');
             expect(res.body.error.message).to.contain('Token 处理方式');
+        });
+
+        it('normalizes and persists tagOrder patches', async function () {
+            const { res, settings } = await patchSettings(
+                {},
+                { tagOrder: [' vip ', 'hk', 'vip', ''] },
+            );
+
+            expect(res.body.status).to.equal('success');
+            expect(settings.tagOrder).to.deep.equal(['vip', 'hk']);
+        });
+
+        it('clears tagOrder when null is sent and rejects non-array values', async function () {
+            const { res: clearRes, settings: clearedSettings } =
+                await patchSettings({ tagOrder: ['vip'] }, { tagOrder: null });
+
+            expect(clearRes.body.status).to.equal('success');
+            expect(clearedSettings).to.not.have.property('tagOrder');
+
+            const { res: invalidRes } = await patchSettings(
+                {},
+                { tagOrder: 'vip,hk' },
+            );
+
+            expect(invalidRes.body.status).to.equal('failed');
+            expect(invalidRes.body.error.code).to.equal('INVALID_TAG_ORDER');
+        });
+
+        it('normalizes and validates customTags patches', async function () {
+            const { res, settings } = await patchSettings(
+                {},
+                { customTags: [' backup ', 'vip', 'backup', ''] },
+            );
+
+            expect(res.body.status).to.equal('success');
+            expect(settings.customTags).to.deep.equal(['backup', 'vip']);
+
+            const { res: invalidRes } = await patchSettings(
+                {},
+                { customTags: 'backup,vip' },
+            );
+
+            expect(invalidRes.body.status).to.equal('failed');
+            expect(invalidRes.body.error.code).to.equal('INVALID_CUSTOM_TAGS');
         });
     });
 

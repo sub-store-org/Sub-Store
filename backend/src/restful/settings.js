@@ -16,6 +16,7 @@ import {
     AGE_SECRET_KEY,
     normalizeAgeSecretKeyConfig,
 } from '@/utils/age';
+import { normalizeCustomTags, normalizeTagOrder } from '@/utils/tags';
 
 const ARTIFACT_STORE_SETTING_KEYS = [
     'gistToken',
@@ -189,7 +190,36 @@ async function updateSettings(req, res) {
                 'Token 处理方式仅支持 ask、overwrite 或 keep',
             );
         }
-        $.write(newSettings, SETTINGS_KEY);
+        if (hasOwn(req.body, 'tagOrder')) {
+            if (
+                req.body.tagOrder === null ||
+                req.body.tagOrder === undefined
+            ) {
+                delete newSettings.tagOrder;
+            } else {
+                newSettings.tagOrder = normalizeTagOrder(req.body.tagOrder, {
+                    strict: true,
+                });
+            }
+        }
+        if (hasOwn(req.body, 'customTags')) {
+            if (
+                req.body.customTags === null ||
+                req.body.customTags === undefined
+            ) {
+                delete newSettings.customTags;
+            } else {
+                newSettings.customTags = normalizeCustomTags(
+                    req.body.customTags,
+                    { strict: true },
+                );
+            }
+        }
+        if (hasOwn(req.body, 'tagOrder') || hasOwn(req.body, 'customTags')) {
+            $.writeCacheBatch({ [SETTINGS_KEY]: newSettings });
+        } else {
+            $.write(newSettings, SETTINGS_KEY);
+        }
         clearLogSettingsCache();
         if (shouldRefreshArtifactStoreForSettingsPatch(req.body)) {
             // await updateAvatar();
