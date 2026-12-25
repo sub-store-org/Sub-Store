@@ -218,10 +218,10 @@ function appendTlsProxyParams(result, proxy, enabled = true) {
         return;
     }
 
-    result.appendIfPresent(
-        `,server-cert-fingerprint-sha256=${proxy['tls-fingerprint']}`,
-        'tls-fingerprint',
-    );
+    const fingerprint = proxy['tls-fingerprint'];
+    if (hasNonBlankValue(fingerprint)) {
+        result.append(`,server-cert-fingerprint-sha256=${fingerprint}`);
+    }
     result.appendIfPresent(`,sni="${proxy.sni}"`, 'sni');
     result.appendIfPresent(
         `,server-cert-verify-name=${quoteSurgeValue(

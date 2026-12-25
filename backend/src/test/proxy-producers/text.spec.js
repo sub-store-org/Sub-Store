@@ -3307,6 +3307,33 @@ describe('Proxy text producers', function () {
         );
     });
 
+    it('omits blank Surge TLS certificate fingerprints on VLESS WebSocket nodes', function () {
+        const [proxy] = ProxyUtils.parse(
+            `VLESS=vless,example.com,443,username=${UUID},ws=true,ws-path=/,tls=true,sni=example.com`,
+        );
+        const fingerprint = 'a'.repeat(64);
+
+        for (const target of ['Surge', 'SurgeMac']) {
+            for (const blank of ['', '  ']) {
+                const output = produceExternal(target, {
+                    ...proxy,
+                    'tls-fingerprint': blank,
+                });
+                expect(output).not.to.include('server-cert-fingerprint-sha256=');
+                expect(output).to.include(',tls=true');
+                expect(output).to.include(',sni="example.com"');
+            }
+
+            const output = produceExternal(target, {
+                ...proxy,
+                'tls-fingerprint': fingerprint,
+            });
+            expect(output).to.include(
+                `,server-cert-fingerprint-sha256=${fingerprint}`,
+            );
+        }
+    });
+
     it('omits Surge TLS-only params for plain HTTP, SOCKS5, and VMess nodes', function () {
         const cases = [
             {
