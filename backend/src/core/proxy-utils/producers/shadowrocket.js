@@ -50,6 +50,7 @@ export default function Shadowrocket_Producer() {
                         'zerotier',
                         'masque-surge',
                         'easytier',
+                        'tsubasa',
                     ].includes(proxy.type)
                 ) {
                     return false;
