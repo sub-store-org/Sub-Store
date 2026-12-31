@@ -217,12 +217,14 @@ Deprecated:
 
 ### Development
 
-Install `pnpm`
+Use the Node.js version in [`.node-version`](.node-version), which CI also uses. The `packageManager` field in [`backend/package.json`](backend/package.json) pins the pnpm version.
 
-Go to `backend` directories, install node dependencies:
+From the repository root, enable Corepack and install the backend dependencies:
 
-```
-pnpm i
+```sh
+corepack enable
+cd backend
+pnpm install
 ```
 
 ```
